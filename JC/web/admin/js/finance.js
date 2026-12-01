@@ -804,6 +804,12 @@ const Finance = (() => {
     return String(l.name || "").trim() !== "" || String(l.amount || "").trim() !== "";
   }
 
+  function multiExpSetUntouched(s) {
+    if (s.sourceId) return false;
+    if (s.subId) return false;
+    return s.lines.every(l => !String(l.name || "").trim() && !String(l.amount || "").trim());
+  }
+
   function multiExpSyncForm() {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExp.sets.forEach(s => {
@@ -1049,9 +1055,11 @@ const Finance = (() => {
   function reviewMultipleExpenses() {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExpSyncForm();
+    const active = multiExp.sets.filter(s => !multiExpSetUntouched(s));
+    if (!active.length) return ctx.toast?.("Add at least one expense", "error");
     const checked = [];
-    for (let i = 0; i < multiExp.sets.length; i++) {
-      const s = multiExp.sets[i];
+    for (let i = 0; i < active.length; i++) {
+      const s = active[i];
       const n = `Set ${[s.date, multiExpSubLabel(s.subId)].filter(Boolean).join(" ") || (i + 1)}`;
       if (!s.date) return ctx.toast?.(`${n}: pick the date`, "error");
       if (!s.sourceId) return ctx.toast?.(`${n}: choose paid from`, "error");

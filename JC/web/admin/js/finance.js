@@ -120,11 +120,6 @@ const Finance = (() => {
     paintBookBalance(lineId, accountBalanceText(document.getElementById(selectId)?.value || ""));
   }
 
-  function paintExpenseRowBalance(rowId) {
-    paintBookBalance(`me-src-bal-${rowId}`, accountBalanceText(document.getElementById(`me-src-${rowId}`)?.value || ""));
-    paintBookBalance(`me-sub-bal-${rowId}`, subBalanceText(document.getElementById(`me-sub-${rowId}`)?.value || ""));
-  }
-
   function paintSingleExpenseBalance() {
     paintBookBalance("exp-source-bal", accountBalanceText(document.getElementById("exp-source")?.value || ""));
     paintBookBalance("exp-sub-bal", subBalanceText(document.getElementById("exp-sub")?.value || ""));
@@ -499,6 +494,7 @@ const Finance = (() => {
 
   function readVendorPayFields() {
     return {
+      date: document.getElementById("vp-date")?.value || "",
       amount: document.getElementById("vp-amount")?.value || "",
       modeId: document.getElementById("vp-mode")?.value || "",
       ref: document.getElementById("vp-ref")?.value || "",
@@ -531,6 +527,8 @@ const Finance = (() => {
       <div class="card" style="padding:20px;max-width:480px;">
         <h3 style="margin:0 0 12px;">Record vendor payment</h3>
         ${vendorBlock}
+        <label class="label">Date</label>
+        <input type="date" class="input" id="vp-date" value="${ctx.esc(vendorPay.date)}" style="margin-bottom:12px;" />
         <label class="label">Amount (₹)</label>
         <input type="number" step="0.01" class="input" id="vp-amount" value="${ctx.esc(vendorPay.amount)}" style="margin-bottom:12px;" />
         ${modeBlock}
@@ -548,7 +546,7 @@ const Finance = (() => {
     keepVendorPay = true;
     showVendorPayScreen();
     keepVendorPay = false;
-    vendorPay = { vendor: null, modes: [], modesFailed: false, amount: "", modeId: "", ref: "", note: "", modeName: "" };
+    vendorPay = { vendor: null, modes: [], modesFailed: false, date: todayIstInput(), amount: "", modeId: "", ref: "", note: "", modeName: "" };
     vendorPayHits = [];
     try {
       vendorPay.modes = await ctx.api("/payment-modes?active_only=true", {}, 0) || [];
@@ -600,6 +598,7 @@ const Finance = (() => {
     const fields = readVendorPayFields();
     Object.assign(vendorPay, fields);
     if (!vendorPay.vendor) return ctx.toast("Select a vendor", "error");
+    if (!fields.date) return ctx.toast("Pick the date", "error");
     const amount = Number(fields.amount);
     if (!Number.isFinite(amount) || amount <= 0) return ctx.toast("Enter a valid amount", "error");
     if (vendorPay.modes.length && !fields.modeId) return ctx.toast("Select the account", "error");
@@ -614,6 +613,7 @@ const Finance = (() => {
         <h3 style="margin:0 0 12px;">Check payment</h3>
         <div class="review-block">
           ${ctx.reviewRow("Vendor", partyWithCity(vendorPay.vendor))}
+          ${ctx.reviewRow("Date", fmtDocDate(fields.date))}
           ${ctx.reviewRow("Amount", fmtPrice(amount))}
           ${ctx.reviewRow("Payment mode", vendorPay.modeName || "—")}
           ${accountBalanceText(vendorPay.modeId) ? `<p style="${BALANCE_RED}margin:4px 0;">${ctx.esc(accountBalanceText(vendorPay.modeId))}</p>` : ""}
@@ -643,6 +643,7 @@ const Finance = (() => {
         payment_ref: ref,
         payment_mode_id: paymentModeId,
         amount: pay.amountNumber,
+        value_date: pay.date || undefined,
         comment: comment || undefined,
       });
       ctx.toast(res.message || "Payment recorded", "success");
@@ -774,7 +775,7 @@ const Finance = (() => {
     openExpenseForm();
   }
 
-  /* —— Multiple expenses (one date, many rows, check, then one batch post) —— */
+  /* —— Multiple expenses (sets: date, paid-from, subcategory, lines; check, then one batch post) —— */
   let multiExp = null;
   let multiExpSeq = 0;
 
@@ -785,18 +786,12 @@ const Finance = (() => {
     }).format(new Date());
   }
 
-  function multiExpNewRow(above) {
-    const src = above ? String(above.sourceId || "") : "";
-    const sub = above ? String(above.subId || "") : "";
-    return {
-      id: ++multiExpSeq,
-      sourceId: src,
-      subId: sub,
-      name: "",
-      amount: "",
-      note: "",
-      locked: !!(above && src && sub),
-    };
+  function multiExpNewLine() {
+    return { id: ++multiExpSeq, name: "", amount: "", note: "" };
+  }
+
+  function multiExpNewSet() {
+    return { id: ++multiExpSeq, date: multiExpToday(), sourceId: "", subId: "", lines: [multiExpNewLine()] };
   }
 
   function multiExpHost() {
@@ -805,25 +800,27 @@ const Finance = (() => {
     return host;
   }
 
-  function multiExpIsKept(r) {
-    return String(r.name || "").trim() !== "" || String(r.amount || "").trim() !== "";
+  function multiExpIsKept(l) {
+    return String(l.name || "").trim() !== "" || String(l.amount || "").trim() !== "";
   }
 
   function multiExpSyncForm() {
     if (!multiExp || multiExp.stage !== "form") return;
-    const date = document.getElementById("me-date");
-    if (date) multiExp.date = date.value || "";
-    multiExp.rows.forEach(r => {
-      const src = document.getElementById(`me-src-${r.id}`);
-      const sub = document.getElementById(`me-sub-${r.id}`);
-      const name = document.getElementById(`me-name-${r.id}`);
-      const amt = document.getElementById(`me-amt-${r.id}`);
-      const note = document.getElementById(`me-note-${r.id}`);
-      if (src) r.sourceId = src.value;
-      if (sub) r.subId = sub.value;
-      if (name) r.name = name.value;
-      if (amt) r.amount = amt.value;
-      if (note) r.note = note.value;
+    multiExp.sets.forEach(s => {
+      const date = document.getElementById(`es-date-${s.id}`);
+      const src = document.getElementById(`es-src-${s.id}`);
+      const sub = document.getElementById(`es-sub-${s.id}`);
+      if (date) s.date = date.value || "";
+      if (src) s.sourceId = src.value;
+      if (sub) s.subId = sub.value;
+      s.lines.forEach(l => {
+        const name = document.getElementById(`el-name-${l.id}`);
+        const amt = document.getElementById(`el-amt-${l.id}`);
+        const note = document.getElementById(`el-note-${l.id}`);
+        if (name) l.name = name.value;
+        if (amt) l.amount = amt.value;
+        if (note) l.note = note.value;
+      });
     });
   }
 
@@ -835,51 +832,89 @@ const Finance = (() => {
     return multiExp.subs.find(s => String(s.id) === String(id))?.label || "";
   }
 
-  function multiExpRowHtml(r, idx) {
-    const dis = r.locked ? " disabled" : "";
-    const srcOpts = `<option value="">— Paid from —</option>` + multiExp.sources.map(s =>
-      `<option value="${s.id}"${String(r.sourceId) === String(s.id) ? " selected" : ""}>${ctx.esc(s.name)}</option>`).join("");
-    const subOpts = `<option value="">— Subcategory —</option>` + multiExp.subs.map(s =>
-      `<option value="${s.id}"${String(r.subId) === String(s.id) ? " selected" : ""}>${ctx.esc(s.label)}</option>`).join("");
-    const enter = `onkeydown="if(event.key==='Enter'){event.preventDefault();Finance.addExpenseRow(${r.id});}"`;
+  function multiExpAmountPaise(v) {
+    const n = Number(String(v == null ? "" : v).trim());
+    return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  }
+
+  function multiExpTotalPaise(lines) {
+    return lines.reduce((t, l) => t + multiExpAmountPaise(l.amount), 0);
+  }
+
+  function multiExpLineHtml(s, l, idx) {
+    const enter = `onkeydown="if(event.key==='Enter'){event.preventDefault();Finance.enterExpenseLine(${s.id},${l.id});}"`;
+    return `
+      <div style="border-top:1px solid var(--border, #e5e5e5);padding-top:8px;display:grid;gap:8px;">
+        <div style="font-size:12px;color:var(--muted);">Line ${idx + 1}</div>
+        <label class="label">Name</label>
+        <input class="input" id="el-name-${l.id}" value="${ctx.esc(l.name)}" />
+        <label class="label">Amount (₹)</label>
+        <input type="number" step="0.01" min="0" class="input" id="el-amt-${l.id}" value="${ctx.esc(l.amount)}" oninput="Finance.paintExpenseSetTotal(${s.id})" ${enter} />
+        <label class="label">Note (optional)</label>
+        <input class="input" id="el-note-${l.id}" maxlength="255" value="${ctx.esc(l.note)}" ${enter} />
+        <div><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseLine(${s.id},${l.id})">Remove line</button></div>
+      </div>`;
+  }
+
+  function multiExpSetHtml(s, idx) {
+    const srcOpts = `<option value="">— Paid from —</option>` + multiExp.sources.map(o =>
+      `<option value="${o.id}"${String(s.sourceId) === String(o.id) ? " selected" : ""}>${ctx.esc(o.name)}</option>`).join("");
+    const subOpts = `<option value="">— Subcategory —</option>` + multiExp.subs.map(o =>
+      `<option value="${o.id}"${String(s.subId) === String(o.id) ? " selected" : ""}>${ctx.esc(o.label)}</option>`).join("");
     return `
       <div class="review-block" style="margin-bottom:12px;padding:12px;display:grid;gap:8px;">
         <div style="font-size:12px;color:var(--muted);">Expense ${idx + 1}</div>
+        <label class="label">Date</label>
+        <input type="date" class="input" id="es-date-${s.id}" value="${ctx.esc(s.date)}" />
         <label class="label">Paid from</label>
-        <select class="input" id="me-src-${r.id}"${dis} style="width:100%;" onchange="Finance.paintExpenseRowBalance(${r.id})">${srcOpts}</select>
-        <p id="me-src-bal-${r.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
+        <select class="input" id="es-src-${s.id}" style="width:100%;" onchange="Finance.paintExpenseSetBalance(${s.id})">${srcOpts}</select>
+        <p id="es-src-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
         <label class="label">Subcategory</label>
-        <select class="input" id="me-sub-${r.id}"${dis} style="width:100%;" onchange="Finance.paintExpenseRowBalance(${r.id})">${subOpts}</select>
-        <p id="me-sub-bal-${r.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
-        <label class="label">Name</label>
-        <input class="input" id="me-name-${r.id}" value="${ctx.esc(r.name)}" />
-        <label class="label">Amount (₹)</label>
-        <input type="number" step="0.01" min="0" class="input" id="me-amt-${r.id}" value="${ctx.esc(r.amount)}" ${enter} />
-        <label class="label">Note (optional)</label>
-        <input class="input" id="me-note-${r.id}" maxlength="255" value="${ctx.esc(r.note)}" ${enter} />
+        <select class="input" id="es-sub-${s.id}" style="width:100%;" onchange="Finance.paintExpenseSetBalance(${s.id})">${subOpts}</select>
+        <p id="es-sub-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
+        ${s.lines.map((l, i) => multiExpLineHtml(s, l, i)).join("")}
+        <div style="font-weight:600;" id="es-total-${s.id}"></div>
         <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.changeExpenseRow(${r.id})">Change</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseRow(${r.id})">Remove</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.addExpenseLine(${s.id})">Add line</button>
+          ${multiExp.sets.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseSet(${s.id})">Remove expense</button>` : ""}
         </div>
       </div>`;
   }
 
-  function renderMultiExpForm(focusId) {
+  function paintExpenseSetTotal(setId) {
+    const el = document.getElementById(`es-total-${setId}`);
+    if (!el || !multiExp) return;
+    const s = multiExp.sets.find(x => x.id === Number(setId));
+    if (!s) return;
+    const paise = s.lines.reduce((t, l) => {
+      const amt = document.getElementById(`el-amt-${l.id}`);
+      return t + multiExpAmountPaise(amt ? amt.value : l.amount);
+    }, 0);
+    el.textContent = `Total ${fmtPrice(paise / 100)}`;
+  }
+
+  function paintExpenseSetBalance(setId) {
+    paintBookBalance(`es-src-bal-${setId}`, accountBalanceText(document.getElementById(`es-src-${setId}`)?.value || ""));
+    paintBookBalance(`es-sub-bal-${setId}`, subBalanceText(document.getElementById(`es-sub-${setId}`)?.value || ""));
+  }
+
+  function renderMultiExpForm(focusLineId) {
     const host = multiExpHost();
     if (!host || !multiExp) return;
     multiExp.stage = "form";
     host.innerHTML = `
       <div class="card" style="padding:20px;max-width:480px;">
         <h3 style="margin:0 0 12px;">Multiple expenses</h3>
-        <label class="label">Date</label>
-        <input type="date" class="input" id="me-date" value="${ctx.esc(multiExp.date)}" style="margin-bottom:12px;" />
-        ${multiExp.rows.map((r, i) => multiExpRowHtml(r, i)).join("")}
+        ${multiExp.sets.map((s, i) => multiExpSetHtml(s, i)).join("")}
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <button type="button" class="btn btn-secondary" style="flex:1;" onclick="Finance.addExpenseSet()">Add another expense</button>
+        </div>
         <div style="display:flex;gap:8px;margin-top:16px;">
-          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.reviewMultipleExpenses()">Review</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.reviewMultipleExpenses()">Save and proceed</button>
         </div>
       </div>`;
-    multiExp.rows.forEach(r => paintExpenseRowBalance(r.id));
-    if (focusId) document.getElementById(`me-name-${focusId}`)?.focus();
+    multiExp.sets.forEach(s => { paintExpenseSetBalance(s.id); paintExpenseSetTotal(s.id); });
+    if (focusLineId) document.getElementById(`el-name-${focusLineId}`)?.focus();
     else host.scrollIntoView?.({ block: "start" });
   }
 
@@ -892,7 +927,7 @@ const Finance = (() => {
     document.getElementById("finance-ar-detail")?.classList.add("hidden");
     hideAllPanels();
     keepMultiExp = false;
-    const state = { stage: "loading", date: multiExpToday(), sources: [], subs: [], rows: [], checked: [], error: "", posting: false };
+    const state = { stage: "loading", sources: [], subs: [], sets: [], checked: [], error: "", posting: false };
     multiExp = state;
     const host = multiExpHost();
     let sources;
@@ -926,67 +961,82 @@ const Finance = (() => {
     }));
     subs.sort((a, b) => a.label.localeCompare(b.label));
     state.subs = subs;
-    state.rows = [multiExpNewRow(null)];
+    state.sets = [multiExpNewSet()];
     renderMultiExpForm();
   }
 
-  function addExpenseRow(rowId) {
+  function addExpenseSet() {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExpSyncForm();
-    const idx = multiExp.rows.findIndex(r => r.id === rowId);
+    const set = multiExpNewSet();
+    multiExp.sets.push(set);
+    renderMultiExpForm(set.lines[0].id);
+  }
+
+  function removeExpenseSet(setId) {
+    if (!multiExp || multiExp.stage !== "form") return;
+    multiExpSyncForm();
+    multiExp.sets = multiExp.sets.filter(s => s.id !== Number(setId));
+    if (!multiExp.sets.length) multiExp.sets = [multiExpNewSet()];
+    renderMultiExpForm();
+  }
+
+  function addExpenseLine(setId) {
+    if (!multiExp || multiExp.stage !== "form") return;
+    multiExpSyncForm();
+    const s = multiExp.sets.find(x => x.id === Number(setId));
+    if (!s) return;
+    const line = multiExpNewLine();
+    s.lines.push(line);
+    renderMultiExpForm(line.id);
+  }
+
+  function removeExpenseLine(setId, lineId) {
+    if (!multiExp || multiExp.stage !== "form") return;
+    multiExpSyncForm();
+    const s = multiExp.sets.find(x => x.id === Number(setId));
+    if (!s) return;
+    s.lines = s.lines.filter(l => l.id !== Number(lineId));
+    if (!s.lines.length) s.lines = [multiExpNewLine()];
+    renderMultiExpForm();
+  }
+
+  function enterExpenseLine(setId, lineId) {
+    if (!multiExp || multiExp.stage !== "form") return;
+    multiExpSyncForm();
+    const s = multiExp.sets.find(x => x.id === Number(setId));
+    if (!s) return;
+    const idx = s.lines.findIndex(l => l.id === Number(lineId));
     if (idx < 0) return;
-    if (idx < multiExp.rows.length - 1) {
-      document.getElementById(`me-name-${multiExp.rows[idx + 1].id}`)?.focus();
+    if (idx < s.lines.length - 1) {
+      document.getElementById(`el-name-${s.lines[idx + 1].id}`)?.focus();
       return;
     }
-    const row = multiExpNewRow(multiExp.rows[idx]);
-    multiExp.rows.splice(idx + 1, 0, row);
-    renderMultiExpForm(row.id);
-  }
-
-  function changeExpenseRow(rowId) {
-    if (!multiExp || multiExp.stage !== "form") return;
-    multiExpSyncForm();
-    const row = multiExp.rows.find(r => r.id === rowId);
-    if (!row) return;
-    row.locked = false;
-    renderMultiExpForm();
-    document.getElementById(`me-src-${row.id}`)?.focus();
-  }
-
-  function removeExpenseRow(rowId) {
-    if (!multiExp || multiExp.stage !== "form") return;
-    multiExpSyncForm();
-    multiExp.rows = multiExp.rows.filter(r => r.id !== rowId);
-    if (!multiExp.rows.length) multiExp.rows = [multiExpNewRow(null)];
-    renderMultiExpForm();
-  }
-
-  function multiExpTotalPaise(rows) {
-    return rows.reduce((t, r) => t + Math.round(Number(r.amount) * 100), 0);
+    const line = multiExpNewLine();
+    s.lines.push(line);
+    renderMultiExpForm(line.id);
   }
 
   function renderMultiExpCheck() {
     const host = multiExpHost();
     if (!host || !multiExp) return;
     multiExp.stage = "check";
-    const rows = multiExp.checked;
-    const total = multiExpTotalPaise(rows) / 100;
     host.innerHTML = `
       <div class="card" style="padding:20px;max-width:480px;">
         <h3 style="margin:0 0 12px;">Check expenses</h3>
-        <div class="review-block" style="margin-bottom:12px;">${ctx.reviewRow("Date", fmtDocDate(multiExp.date))}</div>
-        ${rows.map(r => `
+        ${multiExp.checked.map(s => `
           <div class="review-block" style="margin-bottom:12px;">
-            ${ctx.reviewRow("Paid from", multiExpSourceName(r.sourceId))}
-            ${accountBalanceText(r.sourceId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(accountBalanceText(r.sourceId))}</p>` : ""}
-            ${ctx.reviewRow("Subcategory", multiExpSubLabel(r.subId))}
-            ${subBalanceText(r.subId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(subBalanceText(r.subId))}</p>` : ""}
-            ${ctx.reviewRow("Name", r.name.trim())}
-            ${ctx.reviewRow("Amount", fmtPrice(r.amount))}
-            ${ctx.reviewRow("Note", r.note.trim() || "—")}
+            ${ctx.reviewRow("Date", fmtDocDate(s.date))}
+            ${ctx.reviewRow("Paid from", multiExpSourceName(s.sourceId))}
+            ${accountBalanceText(s.sourceId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(accountBalanceText(s.sourceId))}</p>` : ""}
+            ${ctx.reviewRow("Subcategory", multiExpSubLabel(s.subId))}
+            ${subBalanceText(s.subId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(subBalanceText(s.subId))}</p>` : ""}
+            ${s.lines.map(l => `
+              ${ctx.reviewRow("Name", String(l.name || "").trim() || "—")}
+              ${ctx.reviewRow("Amount", String(l.amount || "").trim() ? fmtPrice(l.amount) : "—")}
+              ${ctx.reviewRow("Note", String(l.note || "").trim() || "—")}`).join("")}
+            ${ctx.reviewRow("Total", fmtPrice(multiExpTotalPaise(s.lines) / 100))}
           </div>`).join("")}
-        <div class="review-block">${ctx.reviewRow("Total", fmtPrice(total))}</div>
         ${multiExp.error ? `<p style="color:var(--danger);margin:12px 0 0;">${ctx.esc(multiExp.error)}</p>` : ""}
         <div style="display:flex;gap:8px;margin-top:16px;">
           <button type="button" class="btn btn-secondary" style="flex:1;" onclick="Finance.backMultipleExpenses()">Back</button>
@@ -999,21 +1049,25 @@ const Finance = (() => {
   function reviewMultipleExpenses() {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExpSyncForm();
-    if (!multiExp.date) return ctx.toast?.("Pick the date", "error");
-    const kept = multiExp.rows.filter(multiExpIsKept);
-    if (!kept.length) return ctx.toast?.("Add at least one expense", "error");
-    for (let i = 0; i < kept.length; i++) {
-      const r = kept[i];
-      const n = `Expense ${multiExp.rows.indexOf(r) + 1}`;
-      if (!r.sourceId) return ctx.toast?.(`${n}: choose paid from`, "error");
-      if (!r.subId) return ctx.toast?.(`${n}: choose subcategory`, "error");
-      if (!String(r.name || "").trim()) return ctx.toast?.(`${n}: enter a name`, "error");
-      const amt = Number(String(r.amount || "").trim());
-      if (!String(r.amount || "").trim() || !Number.isFinite(amt) || amt <= 0) {
-        return ctx.toast?.(`${n}: enter an amount above zero`, "error");
+    const checked = [];
+    for (let i = 0; i < multiExp.sets.length; i++) {
+      const s = multiExp.sets[i];
+      const n = `Set ${[s.date, multiExpSubLabel(s.subId)].filter(Boolean).join(" ") || (i + 1)}`;
+      if (!s.date) return ctx.toast?.(`${n}: pick the date`, "error");
+      if (!s.sourceId) return ctx.toast?.(`${n}: choose paid from`, "error");
+      if (!s.subId) return ctx.toast?.(`${n}: choose subcategory`, "error");
+      const kept = s.lines.filter(multiExpIsKept);
+      if (!kept.length) return ctx.toast?.(`${n}: add at least one expense`, "error");
+      for (const l of kept) {
+        if (!String(l.name || "").trim()) return ctx.toast?.(`${n}: enter a name`, "error");
+        const amt = Number(String(l.amount || "").trim());
+        if (!String(l.amount || "").trim() || !Number.isFinite(amt) || amt <= 0) {
+          return ctx.toast?.(`${n}: enter an amount`, "error");
+        }
       }
+      checked.push({ ...s, lines: kept.map(l => ({ ...l })) });
     }
-    multiExp.checked = kept.map(r => ({ ...r }));
+    multiExp.checked = checked;
     multiExp.error = "";
     renderMultiExpCheck();
   }
@@ -1028,22 +1082,25 @@ const Finance = (() => {
     const state = multiExp;
     if (!state || state.stage !== "check" || state.posting) return;
     state.posting = true;
-    const lines = state.checked.map(r => {
-      const line = {
-        payment_mode_id: Number(r.sourceId),
-        subhead_id: Number(r.subId),
-        description: r.name.trim(),
-        amount: Number(String(r.amount).trim()),
-      };
-      const ref = String(r.note || "").trim();
-      if (ref) line.reference = ref;
-      return line;
-    });
+    const sets = state.checked.map(s => ({
+      expense_date: s.date,
+      payment_mode_id: Number(s.sourceId),
+      subhead_id: Number(s.subId),
+      lines: s.lines.map(l => {
+        const line = {
+          description: String(l.name || "").trim(),
+          amount: Number(String(l.amount).trim()),
+        };
+        const ref = String(l.note || "").trim();
+        if (ref) line.reference = ref;
+        return line;
+      }),
+    }));
     ctx.showLoading?.();
     try {
       await ctx.api("/expenses/batch", {
         method: "POST",
-        body: JSON.stringify({ expense_date: state.date, lines }),
+        body: JSON.stringify({ sets }),
       });
     } catch (e) {
       state.posting = false;
@@ -1059,14 +1116,14 @@ const Finance = (() => {
     state.stage = "done";
     const host = multiExpHost();
     if (!host) return;
-    const total = multiExpTotalPaise(state.checked) / 100;
+    const total = state.checked.reduce((t, s) => t + multiExpTotalPaise(s.lines), 0) / 100;
+    const count = state.checked.reduce((t, s) => t + s.lines.length, 0);
     host.innerHTML = `
       <div class="card" style="padding:20px;max-width:480px;">
         <h3 style="margin:0 0 12px;">Expenses saved</h3>
         <div class="review-block">
-          ${ctx.reviewRow("Expenses", String(state.checked.length))}
+          ${ctx.reviewRow("Expenses", String(count))}
           ${ctx.reviewRow("Total", fmtPrice(total))}
-          ${ctx.reviewRow("Date", fmtDocDate(state.date))}
         </div>
         <div style="display:flex;gap:8px;margin-top:16px;">
           <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.showHub()">Done</button>
@@ -4598,7 +4655,7 @@ const Finance = (() => {
 
 // @slice 07-public
   return {
-    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseRow, changeExpenseRow, removeExpenseRow, paintExpenseRowBalance, paintPickedBalance, paintSingleExpenseBalance, loadNeedsAction,
+    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintSingleExpenseBalance, loadNeedsAction,
     setHubMode, setChip, setHubSearch, setBrowseSection, setShowSettled, setReportTab,
     showAp, showAr, showExpenses, showRevenue, showCost, showPnl, showFreight,
     showRouteCollections, openRouteCollection, openRouteCustomer, backRouteCustomers, printRouteCollection,

@@ -11,6 +11,18 @@ const Analytics = (() => {
   let alertRows = [];
   let alertQuery = "";
   let openItem = null;
+  const REPORTS = {
+    receipts: { title: "Receipts", sub: "Money received from customers, one row per receipt." },
+    bills: { title: "Sales", sub: "Bills made in the range, with the items on each." },
+    party: { title: "One party", sub: "Type a party name to see its bills, receipts, and balance." },
+    purchases: { title: "Purchases", sub: "Stock received from each vendor, with a total per vendor." },
+  };
+  const repPick = {
+    receipts: { from: "", to: "" },
+    bills: { from: "", to: "" },
+    purchases: { from: "", to: "" },
+    party: { from: "", to: "", q: "", customerId: "" },
+  };
 
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -46,6 +58,7 @@ const Analytics = (() => {
     else if (screen === "sales") host.innerHTML = saleHtml();
     else if (screen === "parties") host.innerHTML = partyHtml();
     else if (screen === "threshold") host.innerHTML = openItem ? detailHtml() : thresholdHtml();
+    else if (REPORTS[screen]) host.innerHTML = repHtml(screen);
   }
 
   function hubHtml() {
@@ -58,6 +71,10 @@ const Analytics = (() => {
       ${tile("sales", "C", "Sale to balance", "How much is already collected")}
       ${tile("parties", "P", "Parties", "Every party we still do business with")}
       ${tile("threshold", "%", "Item threshold", "Stock under the alert percent")}
+      ${tile("receipts", "R", "Receipts", "Money received in a date range")}
+      ${tile("bills", "B", "Sales", "Bills made in a date range")}
+      ${tile("party", "1", "One party", "Bills, receipts, and balance of one party")}
+      ${tile("purchases", "V", "Purchases", "Stock received from each vendor")}
     </div>`;
   }
 
@@ -77,6 +94,7 @@ const Analytics = (() => {
     else if (name === "sales") loadSales();
     else if (name === "parties") loadParties();
     else if (name === "threshold") loadThreshold();
+    else if (REPORTS[name]) loadReport(name);
   }
 
   function back() {
@@ -328,7 +346,181 @@ const Analytics = (() => {
     if (window.Finance?.viewCustomerBill) Finance.viewCustomerBill(id);
   }
 
+  function repQuery(kind) {
+    const pick = repPick[kind];
+    const params = { from_date: pick.from, to_date: pick.to };
+    if (kind === "party") {
+      if (pick.customerId) params.customer_id = pick.customerId;
+      else params.q = pick.q;
+    }
+    return qs(params);
+  }
+
+  function repHtml(kind) {
+    const info = REPORTS[kind];
+    const pick = repPick[kind];
+    const nameBox = kind === "party"
+      ? `<div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <label>Party name<br><input id="an-rep-q" value="${esc(pick.q)}" placeholder="Name or part of it" style="min-width:240px;" onkeydown="if(event.key==='Enter'){event.preventDefault();Analytics.findParty();}"></label>
+          <button type="button" class="btn btn-primary btn-sm" onclick="Analytics.findParty()">Find</button>
+        </div>`
+      : "";
+    return `<h2 class="ui-hub-title">${esc(info.title)}</h2>
+      <p class="ui-hub-sub">${esc(info.sub)}</p>
+      ${tools(kind)}
+      ${nameBox}
+      <div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;">
+        <label>From<br><input type="date" id="an-rep-from" value="${esc(pick.from)}" onchange="Analytics.pickRep()"></label>
+        <label>To<br><input type="date" id="an-rep-to" value="${esc(pick.to)}" onchange="Analytics.pickRep()"></label>
+      </div>
+      <div id="an-rep-out"><div class="card" style="padding:12px;">Loading…</div></div>`;
+  }
+
+  function pickRep() {
+    const pick = repPick[screen];
+    if (!pick) return;
+    pick.from = document.getElementById("an-rep-from")?.value || "";
+    pick.to = document.getElementById("an-rep-to")?.value || "";
+    loadReport(screen);
+  }
+
+  function findParty() {
+    const pick = repPick.party;
+    pick.q = (document.getElementById("an-rep-q")?.value || "").trim();
+    pick.customerId = "";
+    loadReport("party");
+  }
+
+  function pickMatch(id) {
+    repPick.party.customerId = String(id);
+    loadReport("party");
+  }
+
+  function dash(value) {
+    return value == null || value === "" ? "—" : esc(value);
+  }
+
+  function repRowsHtml(kind, data) {
+    if (kind === "receipts") {
+      const body = (data.rows || []).map((r) => `<tr>
+        <td>${esc(r.customer_name)}</td><td>${esc(r.city)}</td><td>${esc(r.date)}</td><td>${esc(r.amount)}</td>
+      </tr>`).join("") || `<tr><td colspan="4">Nothing in this range.</td></tr>`;
+      return `<div class="card table-wrap"><table class="data"><thead><tr><th>Customer</th><th>City</th><th>Date</th><th>Amount</th></tr></thead>
+        <tbody>${body}</tbody><tfoot><tr><th colspan="3">Total</th><th>${esc(data.total)}</th></tr></tfoot></table></div>`;
+    }
+    if (kind === "bills") {
+      const body = (data.rows || []).map((r) => {
+        const items = (r.items || []).map((i) => `${esc(i.name)} × ${esc(i.quantity)}`).join(", ");
+        return `<tr>
+          <td>${esc(r.customer_name)}</td><td>${esc(r.city)}</td><td>${esc(r.bill_number)}</td>
+          <td>${items || "—"}</td><td>${esc(r.amount)}</td><td>${esc(r.date)}</td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="6">Nothing in this range.</td></tr>`;
+      return `<div class="card table-wrap"><table class="data"><thead><tr><th>Customer</th><th>City</th><th>Bill</th><th>Items</th><th>Amount</th><th>Date</th></tr></thead>
+        <tbody>${body}</tbody><tfoot><tr><th colspan="4">Total</th><th>${esc(data.total)}</th><th></th></tr></tfoot></table></div>`;
+    }
+    if (kind === "purchases") {
+      const vendors = data.vendors || [];
+      if (!vendors.length) return `<div class="card" style="padding:12px;">Nothing in this range.</div>`;
+      const blocks = vendors.map((v) => {
+        const lines = (v.lines || []).map((l) => `<tr>
+          <td>${esc(l.date)}</td><td>${esc(l.item)}</td><td>${esc(l.quantity)}</td><td>${esc(l.amount)}</td>
+        </tr>`).join("");
+        return `<div class="card table-wrap" style="margin-bottom:12px;"><h3 style="margin:12px;">${esc(v.vendor)}</h3>
+          <table class="data"><thead><tr><th>Date</th><th>Item</th><th>Quantity</th><th>Amount</th></tr></thead>
+          <tbody>${lines}</tbody><tfoot><tr><th colspan="3">Vendor total</th><th>${esc(v.vendor_total)}</th></tr></tfoot></table></div>`;
+      }).join("");
+      return `${blocks}<div class="card" style="padding:12px;"><strong>Grand total ${esc(data.grand_total)}</strong></div>`;
+    }
+    return partyResultHtml(data);
+  }
+
+  function partyResultHtml(data) {
+    if (Array.isArray(data.matches)) {
+      if (!data.matches.length) return `<div class="card" style="padding:12px;">No party was found.</div>`;
+      if (data.matches.length > 1) {
+        const buttons = data.matches.map((m) =>
+          `<button type="button" class="btn btn-secondary" style="display:block;width:100%;text-align:left;margin-top:6px;" onclick="Analytics.pickMatch(${Number(m.id)})">${esc(m.name)}${m.city ? " · " + esc(m.city) : ""}</button>`).join("");
+        return `<div class="card" style="padding:12px;"><p style="margin:0 0 6px;">More than one party matches. Pick one.</p>${buttons}</div>`;
+      }
+    }
+    const c = data.customer || {};
+    const row = (label, value) => `<tr><th style="text-align:left;">${label}</th><td>${value}</td></tr>`;
+    return `<div class="card table-wrap" style="padding:12px;"><h3 style="margin:0 0 8px;">${esc(c.name)}${c.city ? " · " + esc(c.city) : ""}</h3>
+      <table class="data"><tbody>
+        ${row("Bills", dash(data.bills))}
+        ${row("Receipts", dash(data.receipts))}
+        ${row("Sales", dash(data.sales))}
+        ${row("Opening", dash(data.opening))}
+        ${row("Closing without opening", dash(data.closing_without_opening))}
+        ${row("Closing with opening", dash(data.closing_with_opening))}
+        ${row("Last payment date", dash(data.last_payment_date))}
+        ${row("Ratio", dash(data.ratio))}
+      </tbody></table></div>`;
+  }
+
+  let repSeq = 0;
+  async function loadReport(kind) {
+    const seq = ++repSeq;
+    const out = document.getElementById("an-rep-out");
+    if (kind === "party" && !repPick.party.q && !repPick.party.customerId) {
+      if (out) out.innerHTML = `<div class="card" style="padding:12px;">Type a party name and press Find.</div>`;
+      return;
+    }
+    if (out) out.innerHTML = `<div class="card" style="padding:12px;">Loading…</div>`;
+    try {
+      const data = await App.api(`/analytics/${kind}${repQuery(kind)}`);
+      if (seq !== repSeq || screen !== kind) return;
+      const box = document.getElementById("an-rep-out");
+      if (box) box.innerHTML = repRowsHtml(kind, data);
+    } catch (err) {
+      if (seq !== repSeq || screen !== kind) return;
+      const box = document.getElementById("an-rep-out");
+      if (box) box.innerHTML = `<div class="card" style="padding:12px;color:var(--danger);">${esc(err.message || "Could not load the report")}</div>`;
+      App.toast(err.message || "Could not load the report", "error");
+    }
+  }
+
+  function apiBase() {
+    const host = location.hostname;
+    const local = host === "127.0.0.1" || host === "localhost";
+    const here = local ? "http://127.0.0.1:8003/api/v1" : `${location.origin}/api/v1`;
+    const saved = localStorage.getItem("jc_api");
+    if (!saved) return here;
+    if (local) return saved.replace(/\/$/, "");
+    try {
+      if (new URL(saved, location.origin).origin === location.origin) return saved.replace(/\/$/, "");
+    } catch (_) {}
+    return here;
+  }
+
+  function authHeaders() {
+    const h = {};
+    if (sessionStorage.getItem("jc_auth_mode") === "admin") h["X-Admin-Key"] = sessionStorage.getItem("jc_admin_key") || "";
+    else h["Authorization"] = `Bearer ${sessionStorage.getItem("jc_staff_token") || ""}`;
+    return h;
+  }
+
+  async function excelReport(kind) {
+    const res = await fetch(`${apiBase()}/analytics/${kind}/xlsx${repQuery(kind)}`, { headers: authHeaders() });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(typeof err.detail === "string" ? err.detail : `HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const named = /filename="?([^";]+)"?/i.exec(res.headers.get("Content-Disposition") || "");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = named ? named[1] : `${kind}.xlsx`;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
   function reportPath(kind) {
+    if (REPORTS[kind]) return `/analytics/${kind}/pdf${repQuery(kind)}`;
     if (kind === "stock") return `/analytics/stock/pdf${stockQuery()}`;
     if (kind === "sales") return `/analytics/sales/pdf${qs({ from_date: salePick.from, to_date: salePick.to })}`;
     if (kind === "parties") return `/analytics/parties/pdf${qs({ from_date: partyPick.from, to_date: partyPick.to })}`;
@@ -345,7 +537,12 @@ const Analytics = (() => {
     catch (err) { App.toast(err.message || "Could not download", "error"); }
   }
 
-  function excel(kind) {
+  async function excel(kind) {
+    if (REPORTS[kind]) {
+      try { await excelReport(kind); }
+      catch (err) { App.toast(err.message || "Could not download", "error"); }
+      return;
+    }
     const sheets = {
       stock: [["Item", "Alias", "Party", "Category 1", "Category 2", "Category 3", "Bills", "Inward", "Outward", "Closing stock", "Closing value", "%", "Last received"],
         ...stockRows.map((row) => [row.item, row.alias, row.party, row.category_1, row.category_2, row.category_3, row.bills, row.inward, row.outward, row.closing_stock, row.closing_value, row.percent, row.last_received])],
@@ -362,5 +559,6 @@ const Analytics = (() => {
   return {
     open, show, back, toggleCategory, pickStock, pickRange, searchAlert,
     openProduct, savePercent, applyDefault, openBill, printReport, downloadPdf, excel,
+    pickRep, findParty, pickMatch,
   };
 })();

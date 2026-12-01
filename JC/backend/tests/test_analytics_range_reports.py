@@ -14,6 +14,7 @@ from app.deps import AuthContext
 from app.models.accounts_receivable import ArLedgerEntry
 from app.models.catalog_product import CatalogProduct
 from app.models.city import City
+from app.models.commission_agent import CommissionAgent
 from app.models.customer import Customer
 from app.models.customer_bill import CustomerBill, CustomerBillLine
 from app.models.stock import StockReceipt, StockReceiptLine
@@ -153,6 +154,57 @@ def test_party_reversed_payment_not_counted_in_opening():
     assert data["opening"] == "100.00"
 
 
+def test_party_skips_commission_agent_bills():
+    db = _db()
+    cust = _customer(db)
+    agent = CommissionAgent(name="Raju Agent", phone="9000000002")
+    db.add(agent)
+    db.flush()
+    _ar(db, cust, "opening_balance", "100", date(2026, 10, 15))
+    _bill(db, cust, "B-AGENT", "500", date(2026, 11, 18), commission_agent_id=agent.id)
+    data = rr.party_report(db, customer_id=cust.id, from_date=FROM, to_date=TO)
+    assert data["bills"] == 0
+    assert data["sales"] == "0.00"
+    assert data["closing_without_opening"] == "0.00"
+    assert data["closing_with_opening"] == "100.00"
+
+
+def test_bills_and_party_use_created_at_when_bill_date_missing():
+    db = _db()
+    cust = _customer(db)
+    inside = _bill(
+        db,
+        cust,
+        "B-IN",
+        "50",
+        None,
+        created_at=datetime(2026, 11, 9, 22, 0, tzinfo=timezone.utc),
+    )
+    _bill(
+        db,
+        cust,
+        "B-OUT",
+        "70",
+        None,
+        created_at=datetime(2026, 10, 31, 17, 0, tzinfo=timezone.utc),
+    )
+    _ar(db, cust, "bill", "50", date(2026, 11, 10), bill_id=inside.id)
+    bills = rr.bills_report(db, from_date=FROM, to_date=TO)
+    assert bills["rows"] == [{
+        "customer_name": "Live Press",
+        "city": "Dewas",
+        "bill_number": "B-IN",
+        "items": [],
+        "amount": "50.00",
+        "date": "2026-11-10",
+    }]
+    party = rr.party_report(db, customer_id=cust.id, from_date=FROM, to_date=TO)
+    assert party["bills"] == 1
+    assert party["sales"] == "50.00"
+    assert party["closing_without_opening"] == "50.00"
+    assert party["closing_with_opening"] == "50.00"
+
+
 def test_purchases_group_by_vendor():
     db = _db()
     vendor = Vendor(business_name="Shivam Press", phone="9000000001")
@@ -204,6 +256,30 @@ def test_pdf_and_excel_contain_customer_name():
     assert "Live Press" in [cell.value for row in sheet.iter_rows() for cell in row]
     resp = routes._xlsx("receipts", b"x")
     assert resp.headers["content-disposition"].startswith("attachment")
+
+
+def test_receipts_use_created_at_when_value_date_missing():
+    db = _db()
+    cust = _customer(db)
+    _ar(
+        db,
+        cust,
+        "payment",
+        "-20",
+        None,
+        created_at=datetime(2026, 11, 9, 22, 0, tzinfo=timezone.utc),
+    )
+    _ar(
+        db,
+        cust,
+        "payment",
+        "-7",
+        None,
+        created_at=datetime(2026, 10, 31, 17, 0, tzinfo=timezone.utc),
+    )
+    data = rr.receipts_report(db, from_date=FROM, to_date=TO)
+    assert data["rows"] == [{"customer_name": "Live Press", "city": "Dewas", "date": "2026-11-10", "amount": "20.00"}]
+    assert data["total"] == "20.00"
 
 
 def test_staff_refused_admin_allowed():

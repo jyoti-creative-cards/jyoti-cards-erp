@@ -17,7 +17,7 @@ from app.models.customer_bill import CustomerBill, CustomerBillLine
 from app.models.stock import StockReceipt, StockReceiptLine
 from app.models.vendor import Vendor
 from app.services.analytics.pdf import _table
-from app.services.biz_date import ist_range_bounds_utc, to_ist, today_ist
+from app.services.biz_date import bill_invoice_date, ist_range_bounds_utc, to_ist, today_ist
 
 ZERO = Decimal("0")
 
@@ -56,6 +56,10 @@ def _entry_day(row: ArLedgerEntry) -> Optional[date]:
     return None
 
 
+def _bill_day(row: CustomerBill) -> date:
+    return bill_invoice_date(row)
+
+
 def _reversed_ids(db: Session) -> set[int]:
     q = db.query(ArLedgerEntry.reverses_entry_id).filter(
         ArLedgerEntry.entry_type == "payment_reversal",
@@ -83,21 +87,20 @@ def receipts_report(db: Session, *, from_date: Optional[date], to_date: Optional
         .outerjoin(City, City.id == Customer.city_id)
         .filter(ArLedgerEntry.entry_type == "payment", ArLedgerEntry.deleted_at.is_(None))
     )
-    if from_date:
-        q = q.filter(ArLedgerEntry.value_date >= from_date)
-    if to_date:
-        q = q.filter(ArLedgerEntry.value_date <= to_date)
-    q = q.order_by(ArLedgerEntry.value_date, ArLedgerEntry.id)
+    q = q.order_by(ArLedgerEntry.id)
     rows, total = [], ZERO
     for entry, customer, city in q.all():
         if entry.id in reversed_ids:
+            continue
+        day = _entry_day(entry)
+        if not _in_range(day, from_date, to_date):
             continue
         amount = abs(entry.amount)
         total += amount
         rows.append({
             "customer_name": customer.business_name,
             "city": city or "",
-            "date": _iso(entry.value_date),
+            "date": _iso(day),
             "amount": _money(amount),
         })
     return {"from_date": _iso(from_date), "to_date": _iso(to_date), "rows": rows, "total": _money(total)}
@@ -106,7 +109,14 @@ def receipts_report(db: Session, *, from_date: Optional[date], to_date: Optional
 # ------------------------------------------------------------------- bills
 
 
-def _live_bills(db: Session, from_date: Optional[date], to_date: Optional[date], customer_id: Optional[int] = None):
+def _live_bills(
+    db: Session,
+    from_date: Optional[date],
+    to_date: Optional[date],
+    customer_id: Optional[int] = None,
+    *,
+    include_commission_agent: bool = True,
+):
     q = (
         db.query(CustomerBill, Customer, City.name)
         .join(Customer, Customer.id == CustomerBill.customer_id)
@@ -115,11 +125,15 @@ def _live_bills(db: Session, from_date: Optional[date], to_date: Optional[date],
     )
     if customer_id is not None:
         q = q.filter(CustomerBill.customer_id == customer_id)
-    if from_date:
-        q = q.filter(CustomerBill.bill_date >= from_date)
-    if to_date:
-        q = q.filter(CustomerBill.bill_date <= to_date)
-    return q.order_by(CustomerBill.bill_date, CustomerBill.id).all()
+    found = []
+    for bill, customer, city in q.order_by(CustomerBill.id).all():
+        day = _bill_day(bill)
+        if not include_commission_agent and bill.commission_agent_id is not None:
+            continue
+        if not _in_range(day, from_date, to_date):
+            continue
+        found.append((bill, customer, city))
+    return sorted(found, key=lambda row: (_bill_day(row[0]), row[0].id))
 
 
 def bills_report(db: Session, *, from_date: Optional[date], to_date: Optional[date]) -> dict:
@@ -140,7 +154,7 @@ def bills_report(db: Session, *, from_date: Optional[date], to_date: Optional[da
             "bill_number": bill.bill_number,
             "items": lines.get(bill.id, []),
             "amount": _money(bill.grand_total),
-            "date": _iso(bill.bill_date),
+            "date": _iso(_bill_day(bill)),
         })
     return {"from_date": _iso(from_date), "to_date": _iso(to_date), "rows": rows, "total": _money(total)}
 
@@ -203,7 +217,7 @@ def party_report(
         elif e.entry_type == "credit_note" and _in_range(day, from_date, to_date):
             credit_total += abs(e.amount)
 
-    bills = _live_bills(db, from_date, to_date, customer.id)
+    bills = _live_bills(db, from_date, to_date, customer.id, include_commission_agent=False)
     sales = sum((bill.grand_total for bill, _, _ in bills), ZERO)
     without = sales - credit_total - receipts_total
     with_opening = opening + without

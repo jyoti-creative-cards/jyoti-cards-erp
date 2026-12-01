@@ -7,6 +7,22 @@ import type { CustomerPublic, PortalOrderPublic, ShopProductPublic } from "@/lib
 
 type PortalTab = "availability" | "order_now" | "my_orders";
 
+type ShopAccountLedgerRow = {
+  entry_type: "bill" | "payment" | "credit_note" | "opening_balance" | string;
+  label: string;
+  amount: string;
+  signed_amount: string;
+  running_balance: string;
+  description: string | null;
+  payment_ref: string | null;
+  date: string;
+};
+
+type ShopAccountPublic = {
+  money: { pending: string };
+  ledger: ShopAccountLedgerRow[];
+};
+
 /** WhatsApp business number. Customers call this to book from the godown. */
 const GODOWN_PHONES = [
   { display: "0731 2506986", tel: "tel:07312506986" },
@@ -96,6 +112,15 @@ function fmtTs(iso: string): string {
   try {
     const d = new Date(iso);
     return isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+  } catch {
+    return iso;
+  }
+}
+
+function fmtDate(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { dateStyle: "medium" });
   } catch {
     return iso;
   }
@@ -285,6 +310,9 @@ export default function CustomerPortalPage() {
   const [ok, setOk] = useState("");
   const [profile, setProfile] = useState<CustomerPublic | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [account, setAccount] = useState<ShopAccountPublic | null>(null);
+  const [accountErr, setAccountErr] = useState("");
+  const [statementOpen, setStatementOpen] = useState(false);
 
   const [portalTab, setPortalTab] = useState<PortalTab>("availability");
 
@@ -308,10 +336,31 @@ export default function CustomerPortalPage() {
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>("");
 
   const loadMe = useCallback(async (t: string) => {
-    const r = await fetchApi(apiUrl("auth/me"), { headers: { Authorization: `Bearer ${t}` } });
+    const headers = { Authorization: `Bearer ${t}` };
+    const r = await fetchApi(apiUrl("auth/me"), { headers });
     const me = await r.json().catch(() => null);
-    if (r.ok && me) setProfile(me as CustomerPublic);
-    else setProfile(null);
+    if (r.ok && me) {
+      setProfile(me as CustomerPublic);
+    } else {
+      setProfile(null);
+      setAccount(null);
+      setAccountErr("");
+      return;
+    }
+    try {
+      const accountRes = await fetchApi(apiUrl("shop/account"), { headers });
+      const accountData = await accountRes.json().catch(() => null);
+      if (accountRes.ok && accountData) {
+        setAccount(accountData as ShopAccountPublic);
+        setAccountErr("");
+      } else {
+        setAccount(null);
+        setAccountErr("Balance could not be loaded.");
+      }
+    } catch {
+      setAccount(null);
+      setAccountErr("Balance could not be loaded.");
+    }
   }, []);
 
   const [docBusy, setDocBusy] = useState<string | null>(null);
@@ -555,6 +604,9 @@ export default function CustomerPortalPage() {
     }
     setToken(null);
     setProfile(null);
+    setAccount(null);
+    setAccountErr("");
+    setStatementOpen(false);
     setOk("");
     searchSeq.current += 1;
     setShopResults([]);
@@ -572,6 +624,8 @@ export default function CustomerPortalPage() {
     const unit = parseFloat(row.p.selling_price || "0") || 0;
     return sum + unit * row.qty;
   }, 0);
+  const lastPayment = account?.ledger.find((row) => row.entry_type === "payment") ?? null;
+  const statementRows = account?.ledger ? [...account.ledger].reverse() : [];
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-6 sm:pb-2">
@@ -670,6 +724,32 @@ export default function CustomerPortalPage() {
                   ) : (
                     <p className="mt-1 text-sm text-jc-muted">Loading your account…</p>
                   )}
+                  {profile ? (
+                    accountErr ? (
+                      <p className="mt-3 text-sm font-medium text-red-700">{accountErr}</p>
+                    ) : account ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setStatementOpen(true)}
+                          className="rounded-2xl border border-jc-border bg-white/85 px-4 py-3 text-left shadow-sm transition hover:bg-white"
+                        >
+                          <span className="block text-[11px] font-semibold uppercase tracking-wide text-jc-muted">Pending</span>
+                          <span className="mt-1 block text-sm font-semibold tabular-nums text-jc-ink">₹{account.money.pending}</span>
+                        </button>
+                        {lastPayment ? (
+                          <div className="rounded-2xl border border-jc-border bg-white/70 px-4 py-3 shadow-sm">
+                            <span className="block text-[11px] font-semibold uppercase tracking-wide text-jc-muted">Last payment</span>
+                            <span className="mt-1 block text-sm font-semibold text-jc-ink">
+                              ₹{lastPayment.amount} on {fmtDate(lastPayment.date)}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <p className="mt-3 text-sm text-jc-muted">Loading balance…</p>
+                    )
+                  ) : null}
                 </div>
               </div>
               <button
@@ -1136,6 +1216,54 @@ export default function CustomerPortalPage() {
             >
               OK
             </button>
+          </div>
+        </div>
+      ) : null}
+      {statementOpen && account ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-4 sm:items-center" onClick={() => setStatementOpen(false)}>
+          <div className="jc-pop flex w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="border-b border-jc-border/80 bg-gradient-to-r from-jc-bg-deep/90 via-white to-jc-bg/40 px-5 py-5 sm:px-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-jc-muted">Customer statement</p>
+                  <p className="mt-2 font-display text-2xl font-semibold text-jc-ink">Pending ₹{account.money.pending}</p>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-xl border border-jc-border bg-white px-4 py-2 text-sm font-medium text-jc-muted shadow-sm transition hover:bg-jc-bg hover:text-jc-ink"
+                  onClick={() => setStatementOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <div className="max-h-[70vh] space-y-3 overflow-y-auto p-5 sm:p-6">
+              {statementRows.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-jc-border bg-jc-bg/40 px-4 py-6 text-center text-sm text-jc-muted">
+                  No passbook entries yet.
+                </p>
+              ) : (
+                statementRows.map((row, idx) => {
+                  const detail = row.payment_ref ? `Receipt ${row.payment_ref}` : row.description || "";
+                  return (
+                    <div
+                      key={`${row.entry_type}-${row.date}-${idx}`}
+                      className="flex items-start justify-between gap-4 rounded-2xl border border-jc-border bg-jc-bg/30 px-4 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-jc-muted">{fmtDate(row.date)}</p>
+                        <p className="mt-1 font-semibold text-jc-ink">{row.label}</p>
+                        {detail ? <p className="mt-1 break-words text-xs text-jc-muted">{detail}</p> : null}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-semibold tabular-nums text-jc-ink">₹{row.amount}</p>
+                        <p className="mt-1 text-xs font-medium tabular-nums text-jc-muted">Balance ₹{row.running_balance}</p>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       ) : null}

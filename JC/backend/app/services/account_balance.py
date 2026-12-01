@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.accounts_payable import ApLedgerEntry
 from app.models.accounts_receivable import ArLedgerEntry
+from app.models.commission_agent import CommissionLedgerEntry
 from app.models.expense import Expense, ExpenseHead, ExpenseSource, ExpenseSubhead
 from app.models.payment_mode import PaymentMode
 
@@ -79,10 +80,31 @@ def _payment_amounts(db: Session, model, modes: list[PaymentMode]) -> tuple[dict
     return by_mode, unmatched
 
 
+def _commission_received(db: Session, modes: list[PaymentMode]) -> tuple[dict[int, Decimal], dict[str, Decimal]]:
+    rows = (
+        db.query(CommissionLedgerEntry)
+        .filter(CommissionLedgerEntry.entry_type == "payment")
+        .all()
+    )
+    by_mode: dict[int, Decimal] = {mode.id: Decimal("0") for mode in modes}
+    unmatched: dict[str, Decimal] = {}
+    by_name = {norm_name(mode.name): mode for mode in modes}
+    for row in rows:
+        amount = abs(Decimal(str(row.amount or 0)))
+        mode = by_name.get(norm_name(row.payment_mode))
+        if mode is None:
+            label = " ".join((row.payment_mode or "").split()) or "Unknown"
+            unmatched[label] = unmatched.get(label, Decimal("0")) + amount
+            continue
+        by_mode[mode.id] = by_mode.get(mode.id, Decimal("0")) + amount
+    return by_mode, unmatched
+
+
 def account_balances(db: Session) -> dict:
     modes = db.query(PaymentMode).order_by(PaymentMode.sort_order.asc(), PaymentMode.name.asc()).all()
     sources = db.query(ExpenseSource).all()
     received, received_other = _payment_amounts(db, ArLedgerEntry, modes)
+    agent_received, agent_other = _commission_received(db, modes)
     paid, paid_other = _payment_amounts(db, ApLedgerEntry, modes)
     expenses = db.query(Expense).all()
     spent: dict[int, Decimal] = {mode.id: Decimal("0") for mode in modes}
@@ -110,13 +132,23 @@ def account_balances(db: Session) -> dict:
 
     accounts = []
     for mode in modes:
-        balance = received.get(mode.id, Decimal("0")) - paid.get(mode.id, Decimal("0")) - spent.get(mode.id, Decimal("0"))
+        balance = (
+            received.get(mode.id, Decimal("0"))
+            + agent_received.get(mode.id, Decimal("0"))
+            - paid.get(mode.id, Decimal("0"))
+            - spent.get(mode.id, Decimal("0"))
+        )
         accounts.append({"id": mode.id, "name": mode.name, "balance": _money(balance)})
 
     unmatched = []
-    labels = set(received_other) | set(paid_other) | set(other)
+    labels = set(received_other) | set(paid_other) | set(other) | set(agent_other)
     for label in sorted(labels):
-        balance = received_other.get(label, Decimal("0")) - paid_other.get(label, Decimal("0")) - other.get(label, Decimal("0"))
+        balance = (
+            received_other.get(label, Decimal("0"))
+            + agent_other.get(label, Decimal("0"))
+            - paid_other.get(label, Decimal("0"))
+            - other.get(label, Decimal("0"))
+        )
         unmatched.append({"name": label, "balance": _money(balance)})
 
     subs = (

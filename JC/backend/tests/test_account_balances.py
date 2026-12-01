@@ -9,6 +9,7 @@ from app.db.session import Base
 from app.models.accounts_payable import ApLedgerEntry
 from app.models.accounts_receivable import ArLedgerEntry
 from app.models.expense import Expense, ExpenseHead, ExpenseSource, ExpenseSubhead
+from app.models.commission_agent import CommissionLedgerEntry
 from app.models.freight_agent import FreightLedgerEntry
 from app.models.payment_mode import PaymentMode
 from app.routers.expenses import ExpenseBatchIn, ExpenseBatchLine, create_expenses_batch
@@ -135,6 +136,42 @@ def test_a_new_expense_uses_the_picked_account_and_can_exceed_the_balance():
     report = expense_lines(db, date(2026, 1, 1), date(2026, 1, 31), "kitchen / tea", payment_mode_id=cash.id)
     assert [row["description"] for row in report["items"]] == ["Milk"]
     assert report["items"][0]["source_name"] == "Cash"
+    db.close()
+
+
+def test_agent_receipts_count_toward_account_balance():
+    db = _db()
+    cash, _bank, nc = _modes(db)
+    db.add_all([
+        _pay(ArLedgerEntry, "customer_id", "Cash", "-100"),
+        CommissionLedgerEntry(
+            commission_agent_id=1,
+            entry_type="payment",
+            amount=Decimal("-40"),
+            payment_mode="NC",
+            created_by_type="staff",
+            created_by_name="Anita",
+        ),
+        Expense(
+            expense_date=date(2026, 1, 15), category="misc", description="petty",
+            amount=Decimal("15"), payment_mode_id=cash.id, created_by_name="Anita",
+        ),
+    ])
+    db.commit()
+    data = account_balances(db)
+    assert _bal(data, "Cash") == "85.00"
+    assert _bal(data, "NC") == "40.00"
+    db.add(CommissionLedgerEntry(
+        commission_agent_id=1,
+        entry_type="payment",
+        amount=Decimal("-40"),
+        payment_mode="NC",
+        created_by_type="staff",
+        created_by_name="Anita",
+    ))
+    db.commit()
+    data = account_balances(db)
+    assert _bal(data, "NC") == "80.00"
     db.close()
 
 

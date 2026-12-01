@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.deps import AuthContext, require_admin
-from app.services.analytics import core, pdf
+from app.services.analytics import core, pdf, range_reports
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -150,3 +150,69 @@ def threshold_defaults(
     count = core.set_default_threshold(db, body.percent)
     db.commit()
     return {"updated": count, "percent": f"{body.percent:.2f}"}
+
+
+# ---- Date-range reports. Admin only: ordinary staff are refused. ----
+
+def require_admin_only(auth: AuthContext = Depends(require_admin)) -> AuthContext:
+    if not auth.is_admin:
+        raise HTTPException(403, "Admin only")
+    return auth
+
+
+def _xlsx(name: str, payload: bytes) -> Response:
+    return Response(
+        content=payload,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'},
+    )
+
+
+def _build(db: Session, kind: str, q: str, customer_id: Optional[int], from_date, to_date) -> dict:
+    if kind == "receipts":
+        return range_reports.receipts_report(db, from_date=from_date, to_date=to_date)
+    if kind == "bills":
+        return range_reports.bills_report(db, from_date=from_date, to_date=to_date)
+    if kind == "purchases":
+        return range_reports.purchases_report(db, from_date=from_date, to_date=to_date)
+    return range_reports.party_report(db, q=q, customer_id=customer_id, from_date=from_date, to_date=to_date)
+
+
+def _range_routes(kind: str) -> None:
+    def data(
+        from_date: Optional[date] = Query(None),
+        to_date: Optional[date] = Query(None),
+        q: str = Query("", max_length=120),
+        customer_id: Optional[int] = Query(None),
+        db: Session = Depends(get_db),
+        auth: AuthContext = Depends(require_admin_only),
+    ):
+        return _build(db, kind, q, customer_id, from_date, to_date)
+
+    def as_pdf(
+        from_date: Optional[date] = Query(None),
+        to_date: Optional[date] = Query(None),
+        q: str = Query("", max_length=120),
+        customer_id: Optional[int] = Query(None),
+        db: Session = Depends(get_db),
+        auth: AuthContext = Depends(require_admin_only),
+    ):
+        return _pdf(kind, range_reports.report_pdf(kind, _build(db, kind, q, customer_id, from_date, to_date)))
+
+    def as_xlsx(
+        from_date: Optional[date] = Query(None),
+        to_date: Optional[date] = Query(None),
+        q: str = Query("", max_length=120),
+        customer_id: Optional[int] = Query(None),
+        db: Session = Depends(get_db),
+        auth: AuthContext = Depends(require_admin_only),
+    ):
+        return _xlsx(kind, range_reports.report_xlsx(kind, _build(db, kind, q, customer_id, from_date, to_date)))
+
+    router.add_api_route(f"/{kind}", data, methods=["GET"])
+    router.add_api_route(f"/{kind}/pdf", as_pdf, methods=["GET"])
+    router.add_api_route(f"/{kind}/xlsx", as_xlsx, methods=["GET"])
+
+
+for _kind in ("receipts", "bills", "party", "purchases"):
+    _range_routes(_kind)

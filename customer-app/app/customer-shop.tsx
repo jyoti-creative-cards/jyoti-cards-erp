@@ -8,6 +8,7 @@ import type { CustomerPublic, PortalOrderPublic, ShopProductPublic } from "@/lib
 type PortalTab = "availability" | "order_now" | "my_orders";
 
 type ShopAccountLedgerRow = {
+  id: number;
   entry_type: "bill" | "payment" | "credit_note" | "opening_balance" | string;
   label: string;
   amount: string;
@@ -15,6 +16,7 @@ type ShopAccountLedgerRow = {
   running_balance: string;
   description: string | null;
   payment_ref: string | null;
+  reverses_entry_id: number | null;
   date: string;
 };
 
@@ -624,7 +626,15 @@ export default function CustomerPortalPage() {
     const unit = parseFloat(row.p.selling_price || "0") || 0;
     return sum + unit * row.qty;
   }, 0);
-  const lastPayment = account?.ledger.find((row) => row.entry_type === "payment") ?? null;
+  const reversedPaymentIds = new Set(
+    (account?.ledger ?? [])
+      .map((row) => row.reverses_entry_id)
+      .filter((id): id is number => id != null),
+  );
+  const lastPayment =
+    account?.ledger.find(
+      (row) => row.entry_type === "payment" && !reversedPaymentIds.has(row.id),
+    ) ?? null;
   const statementRows = account?.ledger ? [...account.ledger].reverse() : [];
 
   return (

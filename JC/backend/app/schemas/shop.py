@@ -138,6 +138,7 @@ class ShopLedgerEntryPublic(BaseModel):
     description: Optional[str] = None
     bill_id: Optional[int] = None
     payment_ref: Optional[str] = None
+    reverses_entry_id: Optional[int] = None
     date: str  # ISO date for dealer
 
 

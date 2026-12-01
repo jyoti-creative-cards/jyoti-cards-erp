@@ -148,6 +148,7 @@ def shop_account(
                 description=e.get("description"),
                 bill_id=e.get("bill_id"),
                 payment_ref=e.get("payment_ref"),
+                reverses_entry_id=e.get("reverses_entry_id"),
                 date=date_s,
             )
         )

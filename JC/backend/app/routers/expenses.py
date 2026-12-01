@@ -7,7 +7,7 @@ from typing import List, Optional
 from sqlalchemy import func
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy.orm import Session, object_session
 
 from app.db.session import get_db
@@ -41,9 +41,35 @@ class ExpenseBatchLine(BaseModel):
     reference: Optional[str] = None
 
 
-class ExpenseBatchIn(BaseModel):
+class ExpenseBatchSetLine(BaseModel):
+    description: str
+    amount: Decimal
+    reference: Optional[str] = None
+
+
+class ExpenseBatchSet(BaseModel):
     expense_date: date
-    lines: List[ExpenseBatchLine]
+    payment_mode_id: int
+    subhead_id: int
+    lines: List[ExpenseBatchSetLine]
+
+
+class ExpenseBatchIn(BaseModel):
+    expense_date: Optional[date] = None
+    lines: Optional[List[ExpenseBatchLine]] = None
+    sets: Optional[List[ExpenseBatchSet]] = None
+
+    @model_validator(mode="after")
+    def validate_shape(self) -> "ExpenseBatchIn":
+        has_old = self.expense_date is not None or self.lines is not None
+        has_new = self.sets is not None
+        if has_old and has_new:
+            raise ValueError("Use either lines or sets")
+        if has_new:
+            return self
+        if self.expense_date is None or self.lines is None:
+            raise ValueError("expense_date and lines are required")
+        return self
 
 
 DEFAULT_SOURCES = ("ICICI", "NC Saving Account", "Cash Register")
@@ -102,41 +128,75 @@ def resolve_expense_category(db: Session, body: ExpenseIn) -> str:
 
 
 def create_expenses_batch(db: Session, body: ExpenseBatchIn, actor_name: str) -> list[Expense]:
-    if not body.lines:
+    sets = _normalize_expense_batch_sets(body)
+    if not sets:
         raise HTTPException(400, "Add an expense")
-    for line in body.lines:
-        if len(" ".join((line.reference or "").split())) > 255:
-            raise HTTPException(400, "Note is too long")
-    rows: list[Expense] = []
-    for line in body.lines:
-        name = " ".join((line.description or "").split())
-        if not name:
-            raise HTTPException(400, "Enter a name")
-        if line.amount is None or line.amount <= 0:
-            raise HTTPException(400, "Enter a valid amount")
-        category = resolve_expense_category(db, ExpenseIn(
-            expense_date=body.expense_date,
-            amount=line.amount,
-            subhead_id=line.subhead_id,
-            description=name,
-            payment_mode_id=line.payment_mode_id,
-        ))
-        mode = db.get(PaymentMode, line.payment_mode_id)
+    pending_rows = []
+    for expense_set in sets:
+        if not expense_set.lines:
+            raise HTTPException(400, "Add an expense")
+        mode = db.get(PaymentMode, expense_set.payment_mode_id)
         if not mode:
             raise HTTPException(400, "Pick where the money came from")
-        row = Expense(
-            expense_date=body.expense_date,
-            category=category,
-            description=name,
-            amount=line.amount,
-            reference=(" ".join((line.reference or "").split()) or None),
-            payment_mode_id=mode.id,
-            created_by_name=actor_name,
-        )
+        for line in expense_set.lines:
+            reference = " ".join((line.reference or "").split())
+            if len(reference) > 255:
+                raise HTTPException(400, "Note is too long")
+            name = " ".join((line.description or "").split())
+            if not name:
+                raise HTTPException(400, "Enter a name")
+            if line.amount is None or line.amount <= 0:
+                raise HTTPException(400, "Enter a valid amount")
+            category = resolve_expense_category(db, ExpenseIn(
+                expense_date=expense_set.expense_date,
+                amount=line.amount,
+                subhead_id=expense_set.subhead_id,
+                description=name,
+                payment_mode_id=expense_set.payment_mode_id,
+            ))
+            pending_rows.append({
+                "expense_date": expense_set.expense_date,
+                "category": category,
+                "description": name,
+                "amount": line.amount,
+                "reference": reference or None,
+                "payment_mode_id": mode.id,
+            })
+    rows: list[Expense] = []
+    for data in pending_rows:
+        row = Expense(created_by_name=actor_name, **data)
         db.add(row)
         rows.append(row)
     db.flush()
     return rows
+
+
+def _normalize_expense_batch_sets(body: ExpenseBatchIn) -> list[ExpenseBatchSet]:
+    if body.sets is not None:
+        return body.sets
+    if body.expense_date is None or body.lines is None:
+        return []
+    grouped: dict[tuple[int, int], list[ExpenseBatchSetLine]] = {}
+    order: list[tuple[int, int]] = []
+    for line in body.lines:
+        key = (line.payment_mode_id, line.subhead_id)
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+        grouped[key].append(ExpenseBatchSetLine(
+            description=line.description,
+            amount=line.amount,
+            reference=line.reference,
+        ))
+    return [
+        ExpenseBatchSet(
+            expense_date=body.expense_date,
+            payment_mode_id=payment_mode_id,
+            subhead_id=subhead_id,
+            lines=grouped[(payment_mode_id, subhead_id)],
+        )
+        for payment_mode_id, subhead_id in order
+    ]
 
 
 def ensure_transport_head(db: Session) -> ExpenseHead:

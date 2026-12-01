@@ -84,3 +84,65 @@ def test_note_longer_than_255_is_rejected_before_any_row_is_written():
     assert exc.value.status_code == 400
     assert exc.value.detail == "Note is too long"
     assert db.query(Expense).count() == 0
+
+
+def test_each_set_uses_its_own_date_and_account_and_one_bad_line_saves_nothing():
+    db = _db()
+    cash, sub = _seed(db)
+    bank = PaymentMode(name="Bank")
+    db.add(bank)
+    db.flush()
+    body = ExpenseBatchIn.model_validate({
+        "sets": [
+            {
+                "expense_date": "2026-01-15",
+                "payment_mode_id": cash.id,
+                "subhead_id": sub.id,
+                "lines": [{"description": "Milk", "amount": "40", "reference": "morning"}],
+            },
+            {
+                "expense_date": "2026-01-16",
+                "payment_mode_id": bank.id,
+                "subhead_id": sub.id,
+                "lines": [{"description": "Sugar", "amount": "10"}],
+            },
+        ],
+    })
+    rows = create_expenses_batch(db, body, "Anita")
+    db.commit()
+    saved = db.query(Expense).order_by(Expense.id.asc()).all()
+    assert [(row.expense_date, row.payment_mode_id) for row in saved] == [
+        (date(2026, 1, 15), cash.id),
+        (date(2026, 1, 16), bank.id),
+    ]
+    assert rows[0].reference == "morning"
+    db.close()
+
+    db = _db()
+    cash, sub = _seed(db)
+    bank = PaymentMode(name="Bank")
+    db.add(bank)
+    db.flush()
+    bad_body = ExpenseBatchIn.model_validate({
+        "sets": [
+            {
+                "expense_date": "2026-01-15",
+                "payment_mode_id": cash.id,
+                "subhead_id": sub.id,
+                "lines": [{"description": "Milk", "amount": "40"}],
+            },
+            {
+                "expense_date": "2026-01-16",
+                "payment_mode_id": bank.id,
+                "subhead_id": sub.id,
+                "lines": [{"description": "Sugar", "amount": "0"}],
+            },
+        ],
+    })
+    with pytest.raises(HTTPException) as exc:
+        create_expenses_batch(db, bad_body, "Anita")
+    assert exc.value.status_code == 400
+    assert exc.value.detail == "Enter a valid amount"
+    db.rollback()
+    assert db.query(Expense).count() == 0
+    db.close()

@@ -749,11 +749,6 @@ const App = (() => {
       updateGlobalBack();
       return;
     }
-    if (currentViewName === "reports" && !document.getElementById("reports-ledger-detail")?.classList.contains("hidden")) {
-      Reports.backFromLedger?.();
-      updateGlobalBack();
-      return;
-    }
     if (currentViewName === "money") {
       const ap = document.getElementById("finance-ap-detail");
       const ar = document.getElementById("finance-ar-detail");
@@ -780,6 +775,10 @@ const App = (() => {
     }
     if (currentViewName === "people" && peopleTab) {
       showPeopleHub();
+      updateGlobalBack();
+      return;
+    }
+    if (currentViewName === "reports" && Reports.stepBack?.()) {
       updateGlobalBack();
       return;
     }

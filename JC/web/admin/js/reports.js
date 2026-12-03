@@ -255,6 +255,19 @@ const Reports = (() => {
     renderReportHome();
   }
 
+  function stepBack() {
+    const detail = document.getElementById("reports-ledger-detail");
+    if (detail && !detail.classList.contains("hidden")) {
+      backFromLedger();
+      return true;
+    }
+    if (reportScreen !== "home") {
+      reportsBack();
+      return true;
+    }
+    return false;
+  }
+
   function openGroup(id) {
     reportScreen = "group";
     reportGroup = id;
@@ -2554,7 +2567,7 @@ const Reports = (() => {
     openLedger, openAgentLedger, openStaffLedger, openExpenseLedger, setExpenseCat, setExpenseSource, downloadExpensePdf, addExpenseHead, addExpenseSubhead, renameExpenseSubhead, addExpenseSource, renameExpenseSource, deleteExpenseSource, openCashLedger, backFromLedger, openDoc,
     setCityQuery, pickCityName, openCityParty, printCityParty, printCityAll, downloadCityPdf, downloadCityExcel,
     shareDaybook, waDaybook, shareStockSummary, shareNoAlbum, shareAgeing, waAgeing, exportExcel,
-    printCurrent, exportCurrentExcel, downloadSalesPdf, downloadPaymentsPdf, reportsBack, openGroup, openReport, setHideVoids, setJournalReportKind, setStockYear, setPrintCarry, setPrintRemaining, togglePrintGroup, toggleStockAlbum,
+    printCurrent, exportCurrentExcel, downloadSalesPdf, downloadPaymentsPdf, reportsBack, stepBack, openGroup, openReport, setHideVoids, setJournalReportKind, setStockYear, setPrintCarry, setPrintRemaining, togglePrintGroup, toggleStockAlbum,
     setMarkingView, openMarkingHistory, saveMarkingHistory, createMarking, previewRename,
     toggleVendorDcu, downloadVendorOrderCsv, downloadConfirmedPdf, setHideConfirmedCatalogs,
     setMarkingScope, toggleMarkingPick, saveProductMarking, applyMarkingToPicked, renameMarking,

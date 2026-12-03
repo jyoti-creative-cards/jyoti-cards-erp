@@ -780,6 +780,8 @@ const Finance = (() => {
   let multiExpSeq = 0;
   let multiExpSubOverlay = null;
   let multiExpHeadOverlay = null;
+  let expNewHeadPosting = false;
+  let expNewSubPosting = false;
 
   function multiExpToday() {
     // Calendar day in India, not the UTC day.
@@ -1099,7 +1101,7 @@ const Finance = (() => {
   async function saveNewHead() {
     const input = document.getElementById("exp-new-head");
     const err = document.getElementById("exp-new-head-error");
-    if (!input || !err || !multiExp) return;
+    if (!input || !err || !multiExp || expNewHeadPosting) return;
     const name = String(input.value || "").trim();
     err.textContent = "";
     if (!name) {
@@ -1111,6 +1113,7 @@ const Finance = (() => {
       pickHeadName(existing.id);
       return;
     }
+    expNewHeadPosting = true;
     try {
       const created = await ctx.api("/expenses/heads", { method: "POST", body: JSON.stringify({ name }) });
       await multiExpReloadHeads();
@@ -1119,6 +1122,8 @@ const Finance = (() => {
       pickHeadName(head.id);
     } catch (e) {
       err.textContent = e.message || "Couldn't save main category";
+    } finally {
+      expNewHeadPosting = false;
     }
   }
 
@@ -1136,7 +1141,7 @@ const Finance = (() => {
     const head = document.getElementById("exp-new-sub-head");
     const input = document.getElementById("exp-new-sub");
     const err = document.getElementById("exp-new-sub-error");
-    if (!multiExpSubOverlay || !head || !input || !err || !multiExp) return;
+    if (!multiExpSubOverlay || !head || !input || !err || !multiExp || expNewSubPosting) return;
     const s = multiExp.sets.find(x => x.id === Number(multiExpSubOverlay.dataset.setId));
     if (!s) return;
     const headId = String(head.value || "");
@@ -1158,6 +1163,7 @@ const Finance = (() => {
       renderMultiExpForm(line?.id);
       return;
     }
+    expNewSubPosting = true;
     try {
       const created = await ctx.api(`/expenses/heads/${headId}/subheads`, { method: "POST", body: JSON.stringify({ name }) });
       await multiExpReloadHeads();
@@ -1169,6 +1175,8 @@ const Finance = (() => {
       renderMultiExpForm(line?.id);
     } catch (e) {
       err.textContent = e.message || "Couldn't save subcategory";
+    } finally {
+      expNewSubPosting = false;
     }
   }
 

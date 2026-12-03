@@ -203,7 +203,7 @@ const Reports = (() => {
       { mode: "books", chip: "ageing", title: "Due age", desc: "How old the dues are" },
       { mode: "books", chip: "ledgers", kind: "freight", title: "Freight", desc: "Transport agents" },
       { mode: "books", chip: "ledgers", kind: "cash", title: "Cash", desc: "Cash book with balance" },
-      { mode: "books", chip: "ledgers", kind: "expenses", title: "Expenses", desc: "Heads and subcategories" },
+      { mode: "books", chip: "ledgers", kind: "expenses", title: "Expenses", desc: "One row per expense" },
       { mode: "books", chip: "ledgers", kind: "routes", title: "Routes", desc: "Due by route" },
       { mode: "books", chip: "ledgers", kind: "products", title: "Products", desc: "Stock on each item" },
       { mode: "books", chip: "ledgers", kind: "staff", title: "Staff", desc: "Who did what" },
@@ -622,7 +622,7 @@ const Reports = (() => {
     const caret = (typeof OrdersUI !== "undefined" && OrdersUI.captureSearchCaret)
       ? OrdersUI.captureSearchCaret("reports-hub-search") : null;
     const searchable = ["sales", "sales-book", "day-bills", "transport", "receipt-book", "daybook", "purchases", "payments", "ledgers", "ageing", "customer-sales", "vendor-purchases", "item-sales", "item-purchases", "stock-wise", "vendor-orders", "confirmed-orders", "item-outward", "no-album", "stock-journal", "valuation", "movers", "low", "markings", "returns", "debit-notes", "gst-sales", "gst-purchases", "cashbook", "sticker-prints"].includes(chip);
-    if (!searchable) { slot.innerHTML = ""; return; }
+    if (!searchable || (chip === "ledgers" && ledgerKind === "expenses")) { slot.innerHTML = ""; return; }
     const ph = chip === "sticker-prints" ? "Search party name or number…"
       : chip === "day-bills" ? "Search bill, party, city…"
       : chip === "ledgers"

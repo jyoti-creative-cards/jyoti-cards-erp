@@ -63,8 +63,11 @@ def test_reports_use_today_stock_and_skip_switched_off_parties():
     gone = Customer(business_name="Gone Press", phone="9000000003", password_hash="x", is_active=False)
     db.add_all([low, healthy, live, gone])
     db.flush()
+    old_day = day - timedelta(days=3)
+    old_stamp = ist_day_bounds_utc(old_day)[0] + timedelta(hours=2)
     db.add_all([
-        StockLedger(catalog_product_id=low.id, entry_type="received", quantity_delta=1000, balance_after=1000, created_at=stamp),
+        StockLedger(catalog_product_id=low.id, entry_type="received", quantity_delta=500, balance_after=500, created_at=old_stamp),
+        StockLedger(catalog_product_id=low.id, entry_type="received", quantity_delta=1000, balance_after=1500, created_at=stamp),
         StockLedger(catalog_product_id=healthy.id, entry_type="received", quantity_delta=100, balance_after=100, created_at=stamp),
         StockBalance(catalog_product_id=low.id, quantity_on_hand=150),
         StockBalance(catalog_product_id=healthy.id, quantity_on_hand=80),
@@ -81,10 +84,23 @@ def test_reports_use_today_stock_and_skip_switched_off_parties():
     )
     db.add_all([live_bill, gone_bill])
     db.flush()
-    db.add(CustomerBillLine(
-        bill_id=live_bill.id, catalog_product_id=low.id, our_product_id="2027 ALBUM NO. 03",
-        quantity_shipped=10, unit_price=Decimal("10"), line_total=Decimal("100"),
-    ))
+    old_bill = CustomerBill(
+        customer_id=live.id, bill_number="A0", bill_date=old_day,
+        subtotal_inclusive=Decimal("40"), grand_total=Decimal("40"),
+        created_by_type="admin", created_by_name="Admin",
+    )
+    db.add(old_bill)
+    db.flush()
+    db.add_all([
+        CustomerBillLine(
+            bill_id=live_bill.id, catalog_product_id=low.id, our_product_id="2027 ALBUM NO. 03",
+            quantity_shipped=10, unit_price=Decimal("10"), line_total=Decimal("100"),
+        ),
+        CustomerBillLine(
+            bill_id=old_bill.id, catalog_product_id=low.id, our_product_id="2027 ALBUM NO. 03",
+            quantity_shipped=4, unit_price=Decimal("10"), line_total=Decimal("40"),
+        ),
+    ])
     handed = OurCatalog(name="BP ALBUM 2027", copies_made=1)
     inferred = OurCatalog(name="2027 ALBUM NO. 05", copies_made=1)
     db.add_all([handed, inferred])
@@ -108,12 +124,13 @@ def test_reports_use_today_stock_and_skip_switched_off_parties():
     assert row["category_1"] == "BOX"
     assert row["category_2"] == "RED"
     assert row["category_3"] == "2026"
-    assert row["bills"] == 1
-    assert row["inward"] == "1000"
+    assert row["bills"] == "10"
+    assert row["inward"] == "1500"
     assert row["outward"] == "10"
+    assert row["outward_all"] == "14"
     assert row["closing_stock"] == "150"
     assert row["closing_value"] == "600.00"
-    assert row["percent"] == "15.00"
+    assert row["percent"] == "10.00"
     assert row["last_received"] == day.isoformat()
     assert stock["to_date"] == day.isoformat()
 

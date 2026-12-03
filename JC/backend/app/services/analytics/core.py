@@ -22,7 +22,7 @@ from app.models.customer_bill import CustomerBill, CustomerBillLine
 from app.models.stock import StockBalance, StockLedger
 from app.models.our_catalog import OurCatalog, OurCatalogIssue
 from app.models.vendor import Vendor
-from app.services.biz_date import ist_range_bounds_utc, today_ist, to_ist
+from app.services.biz_date import today_ist, to_ist
 from app.services.our_catalogs.core import _real_issue, catalog_name_for_bill_sku
 from app.services.reports.stock_group_summary import _INWARD_TYPES
 
@@ -74,21 +74,24 @@ def stock_report(
     year_group: str = "",
 ) -> dict:
     end = today_ist()
-    start, finish = ist_range_bounds_utc(from_date, end)
     products = _stock_products(db, categories or [], year_group)
     ids = [p.id for p in products]
-    inward = _inward(db, ids, start, finish)
+    # Bills and the date outward follow the chosen dates. Inward, the all-time
+    # outward, and last received ignore that start date.
+    inward = _inward(db, ids, None, None)
     outward = _outward(db, ids, from_date, end)
+    outward_all = _outward(db, ids, None, None)
     on_hand = _on_hand(db, ids)
-    last = _last_inward(db, ids, start, finish)
+    last = _last_inward(db, ids, None, None)
     vendors = _vendors(db, {p.vendor_id for p in products if p.vendor_id})
     items = []
     for product in products:
         inn = inward.get(product.id, Decimal("0"))
         out = outward["qty"].get(product.id, Decimal("0"))
-        bills = outward["bills"].get(product.id, 0)
+        out_all = outward_all["qty"].get(product.id, Decimal("0"))
+        bills = outward["qty"].get(product.id, Decimal("0"))
         close = on_hand.get(product.id, Decimal("0"))
-        if inn == 0 and out == 0 and bills == 0 and close == 0:
+        if inn == 0 and out == 0 and out_all == 0 and bills == 0 and close == 0:
             continue
         rate = _d(product.buying_price)
         ratio = _q2(close / inn * Decimal("100")) if inn > 0 else None
@@ -101,9 +104,10 @@ def stock_report(
             "category_1": product.category or "",
             "category_2": product.second_category or "",
             "category_3": product.category_3 or "",
-            "bills": bills,
+            "bills": _num(bills),
             "inward": _num(inn),
             "outward": _num(out),
+            "outward_all": _num(out_all),
             "closing_stock": _num(close),
             "closing_value": _money(close * rate),
             "percent": _money(ratio) if ratio is not None else "",

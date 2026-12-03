@@ -125,7 +125,7 @@ const Analytics = (() => {
         ${esc(cat)}
       </label>`).join("") || `<div style="color:var(--muted);">No categories yet.</div>`;
     return `<h2 class="ui-hub-title">Stock management</h2>
-      <p class="ui-hub-sub">From the start date through today. Closing stock is what is in the godown today. Closing value uses the purchase rate.</p>
+      <p class="ui-hub-sub">Bills and Outward are the quantity billed from the start date through today. Inward is everything received so far. Outward (all) is everything billed so far. Closing stock is in the godown today. % is today's stock divided by all inward.</p>
       ${tools("stock")}
       <div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;">
         <label>Start date<br><input type="date" id="an-stock-from" value="${esc(stockPick.from)}" onchange="Analytics.pickStock()"></label>
@@ -134,8 +134,8 @@ const Analytics = (() => {
       </div>
       <div class="card table-wrap"><table class="data"><thead><tr>
         <th>Item</th><th>Alias</th><th>Party</th><th>Category 1</th><th>Category 2</th><th>Category 3</th>
-        <th>Bills</th><th>Inward</th><th>Outward</th><th>Closing stock</th><th>Closing value</th><th>%</th><th>Last received</th>
-      </tr></thead><tbody id="an-stock-body"><tr><td colspan="13">Loading…</td></tr></tbody></table></div>`;
+        <th>Bills</th><th>Inward</th><th>Outward</th><th>Outward (all)</th><th>Closing stock</th><th>Closing value</th><th>%</th><th>Last received</th>
+      </tr></thead><tbody id="an-stock-body"><tr><td colspan="14">Loading…</td></tr></tbody></table></div>`;
   }
 
   function saleHtml() {
@@ -249,9 +249,9 @@ const Analytics = (() => {
       body.innerHTML = stockRows.map((row) => `<tr>
         <td>${esc(row.item)}</td><td>${esc(row.alias)}</td><td>${esc(row.party)}</td>
         <td>${esc(row.category_1)}</td><td>${esc(row.category_2)}</td><td>${esc(row.category_3)}</td>
-        <td>${esc(row.bills)}</td><td>${esc(row.inward)}</td><td>${esc(row.outward)}</td>
+        <td>${esc(row.bills)}</td><td>${esc(row.inward)}</td><td>${esc(row.outward)}</td><td>${esc(row.outward_all)}</td>
         <td>${esc(row.closing_stock)}</td><td>${esc(row.closing_value)}</td><td>${esc(row.percent)}</td><td>${esc(row.last_received)}</td>
-      </tr>`).join("") || `<tr><td colspan="13">Nothing in this range.</td></tr>`;
+      </tr>`).join("") || `<tr><td colspan="14">Nothing in this range.</td></tr>`;
     } catch (err) { App.toast(err.message || "Could not load stock", "error"); }
   }
 
@@ -544,8 +544,8 @@ const Analytics = (() => {
       return;
     }
     const sheets = {
-      stock: [["Item", "Alias", "Party", "Category 1", "Category 2", "Category 3", "Bills", "Inward", "Outward", "Closing stock", "Closing value", "%", "Last received"],
-        ...stockRows.map((row) => [row.item, row.alias, row.party, row.category_1, row.category_2, row.category_3, row.bills, row.inward, row.outward, row.closing_stock, row.closing_value, row.percent, row.last_received])],
+      stock: [["Item", "Alias", "Party", "Category 1", "Category 2", "Category 3", "Bills", "Inward", "Outward", "Outward (all)", "Closing stock", "Closing value", "%", "Last received"],
+        ...stockRows.map((row) => [row.item, row.alias, row.party, row.category_1, row.category_2, row.category_3, row.bills, row.inward, row.outward, row.outward_all, row.closing_stock, row.closing_value, row.percent, row.last_received])],
       sales: [["Party", "City", "Sale", "Balance", "Collected %", "Last payment", "Receipts"],
         ...saleRows.map((row) => [row.party, row.city, row.sale, row.balance, row.collected_percent, row.last_payment, row.receipts])],
       parties: [["Party", "City", "Bills", "Sale", "Albums sent", "Balance", "Last payment"],

@@ -22,15 +22,21 @@ def stock_pdf(db: Session, *, from_date: Optional[date], categories: list[str], 
     data = stock_report(db, from_date=from_date, categories=categories, year_group=year_group)
     headers = [
         "Item", "Alias", "Party", "Category 1", "Category 2", "Category 3",
-        "Bills", "Inward", "Outward", "Closing stock", "Closing value", "%", "Last received",
+        "Bills", "Inward", "Outward", "Outward (all)", "Closing stock", "Closing value", "%", "Last received",
     ]
     rows = [[
         row["item"], row["alias"], row["party"], row["category_1"], row["category_2"], row["category_3"],
-        row["bills"], row["inward"], row["outward"], row["closing_stock"], row["closing_value"],
+        row["bills"], row["inward"], row["outward"], row["outward_all"], row["closing_stock"], row["closing_value"],
         row["percent"], row["last_received"],
     ] for row in data["items"]]
     title = "Stock management"
-    note = f"{data['from_date'] or 'Start'} to {data['to_date']}. Closing stock is today's godown quantity, valued at the purchase rate."
+    note = (
+        f"{data['from_date'] or 'Start'} to {data['to_date']}. "
+        "Bills and Outward are the quantity billed in those dates. "
+        "Inward and Outward (all) are everything so far. "
+        "Closing stock is today's godown quantity, valued at the purchase rate. "
+        "% is today's stock divided by all inward."
+    )
     return _table(title, note, headers, rows, wide=True)
 
 

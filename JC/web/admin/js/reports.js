@@ -2564,7 +2564,7 @@ const Reports = (() => {
   return {
     init, showHub, setMode, setChip, setLedgerKind, setAgeingSide, setHubSearch, pickQuestion,
     setDatePreset, onRangeChange, onDayBillChange, setDayBillToday, onThresholdChange,
-    openLedger, openAgentLedger, openStaffLedger, openExpenseLedger, setExpenseCat, setExpenseSource, downloadExpensePdf, addExpenseHead, addExpenseSubhead, renameExpenseSubhead, addExpenseSource, renameExpenseSource, deleteExpenseSource, openCashLedger, backFromLedger, openDoc,
+    openLedger, openAgentLedger, openStaffLedger, openExpenseLedger, setExpenseHead, setExpenseCat, setExpenseSource, downloadExpensePdf, addExpenseHead, addExpenseSubhead, renameExpenseSubhead, addExpenseSource, renameExpenseSource, deleteExpenseSource, openCashLedger, backFromLedger, openDoc,
     setCityQuery, pickCityName, openCityParty, printCityParty, printCityAll, downloadCityPdf, downloadCityExcel,
     shareDaybook, waDaybook, shareStockSummary, shareNoAlbum, shareAgeing, waAgeing, exportExcel,
     printCurrent, exportCurrentExcel, downloadSalesPdf, downloadPaymentsPdf, reportsBack, stepBack, openGroup, openReport, setHideVoids, setJournalReportKind, setStockYear, setPrintCarry, setPrintRemaining, togglePrintGroup, toggleStockAlbum,

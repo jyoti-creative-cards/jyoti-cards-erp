@@ -778,6 +778,8 @@ const Finance = (() => {
   /* —— Multiple expenses (sets: date, paid-from, subcategory, lines; check, then one batch post) —— */
   let multiExp = null;
   let multiExpSeq = 0;
+  let multiExpSubOverlay = null;
+  let multiExpHeadOverlay = null;
 
   function multiExpToday() {
     // Calendar day in India, not the UTC day.
@@ -826,6 +828,65 @@ const Finance = (() => {
         if (note) l.note = note.value;
       });
     });
+  }
+
+  function multiExpNorm(v) {
+    return String(v || "").trim().toLowerCase();
+  }
+
+  function multiExpApplyHeads(heads) {
+    if (!multiExp) return;
+    multiExp.heads = (Array.isArray(heads) ? heads : []).map(h => ({ id: h.id, name: h.name }));
+    const subs = [];
+    (Array.isArray(heads) ? heads : []).forEach(h => (h.subheads || []).forEach(s => {
+      subs.push({ id: s.id, name: s.name, headId: h.id, headName: h.name });
+    }));
+    subs.sort((a, b) => `${a.name} — ${a.headName}`.localeCompare(`${b.name} — ${b.headName}`));
+    multiExp.subs = subs;
+  }
+
+  async function multiExpReloadHeads() {
+    const heads = await ctx.api("/expenses/heads", {}, 0);
+    multiExpApplyHeads(Array.isArray(heads) ? heads : []);
+  }
+
+  function multiExpHeadOptions(selectedId) {
+    return `<option value="">— Main category —</option>` + multiExp.heads.map(h =>
+      `<option value="${h.id}"${String(selectedId) === String(h.id) ? " selected" : ""}>${ctx.esc(h.name)}</option>`).join("");
+  }
+
+  function multiExpSubMatches(headId, name) {
+    const q = multiExpNorm(name);
+    return multiExp.subs.filter(s => String(s.headId) === String(headId) && (!q || multiExpNorm(s.name).includes(q)));
+  }
+
+  function multiExpExactHead(name) {
+    const q = multiExpNorm(name);
+    return multiExp.heads.find(h => multiExpNorm(h.name) === q) || null;
+  }
+
+  function multiExpExactSub(headId, name) {
+    const q = multiExpNorm(name);
+    return multiExp.subs.find(s => String(s.headId) === String(headId) && multiExpNorm(s.name) === q) || null;
+  }
+
+  function multiExpEnsureLine(s) {
+    if (!s.subId || s.lines.length) return null;
+    const line = multiExpNewLine();
+    s.lines.push(line);
+    return line;
+  }
+
+  function closeCreateHead() {
+    if (!multiExpHeadOverlay) return;
+    multiExpHeadOverlay.remove();
+    multiExpHeadOverlay = null;
+  }
+
+  function closeAddSubcategory() {
+    if (!multiExpSubOverlay) return;
+    multiExpSubOverlay.remove();
+    multiExpSubOverlay = null;
   }
 
   function multiExpSourceName(id) {
@@ -892,7 +953,10 @@ const Finance = (() => {
         <select class="input" id="es-src-${s.id}" style="width:100%;" onchange="Finance.paintExpenseSetBalance(${s.id})">${srcOpts}</select>
         <p id="es-src-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
         <label class="label">Subcategory</label>
-        <select class="input" id="es-sub-${s.id}" style="width:100%;" onchange="Finance.onExpenseSubChange(${s.id});Finance.paintExpenseSetBalance(${s.id})">${subOpts}</select>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select class="input" id="es-sub-${s.id}" style="width:100%;min-width:0;" onchange="Finance.onExpenseSubChange(${s.id});Finance.paintExpenseSetBalance(${s.id})">${subOpts}</select>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.openAddSubcategory(${s.id})">Add subcategory</button>
+        </div>
         <p id="es-sub-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
         <p id="es-head-${s.id}" style="margin:0;font-size:12px;color:var(--muted);">${ctx.esc(multiExpHeadName(s.subId))}</p>
         ${s.subId ? s.lines.map(l => multiExpLineHtml(s, l)).join("") : ""}
@@ -941,6 +1005,173 @@ const Finance = (() => {
     else host.scrollIntoView?.({ block: "start" });
   }
 
+  function paintHeadMatches() {
+    const box = document.getElementById("exp-new-head-matches");
+    const input = document.getElementById("exp-new-head");
+    if (!box || !input || !multiExp) return;
+    const q = multiExpNorm(input.value);
+    const hits = multiExp.heads.filter(h => !q || multiExpNorm(h.name).includes(q));
+    box.innerHTML = hits.map(h => `<button type="button" class="btn btn-secondary btn-sm" style="justify-self:start;" onclick="Finance.pickHeadName(${Number(h.id)})">${ctx.esc(h.name)}</button>`).join("");
+  }
+
+  function paintSubMatches() {
+    const box = document.getElementById("exp-new-sub-matches");
+    const input = document.getElementById("exp-new-sub");
+    const head = document.getElementById("exp-new-sub-head");
+    if (!box || !input || !head || !multiExp) return;
+    const hits = head.value ? multiExpSubMatches(head.value, input.value) : [];
+    box.innerHTML = hits.map(s => `<button type="button" class="btn btn-secondary btn-sm" style="justify-self:start;" onclick="Finance.pickSubName(${Number(s.id)})">${ctx.esc(s.name)}</button>`).join("");
+  }
+
+  function openAddSubcategory(setId) {
+    if (!multiExp || multiExp.stage !== "form") return;
+    multiExpSyncForm();
+    closeCreateHead();
+    closeAddSubcategory();
+    const s = multiExp.sets.find(x => x.id === Number(setId));
+    if (!s) return;
+    const selectedHeadId = multiExpSub(s.subId)?.headId || "";
+    multiExpSubOverlay = document.createElement("div");
+    multiExpSubOverlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:3000;";
+    multiExpSubOverlay.dataset.setId = String(setId);
+    multiExpSubOverlay.innerHTML = `
+      <div class="card" style="width:min(100%,560px);padding:20px;display:grid;gap:12px;">
+        <h3 style="margin:0;">Add subcategory</h3>
+        <div>
+          <label class="label">Main category</label>
+          <select class="input" id="exp-new-sub-head" style="width:100%;" onchange="Finance.paintSubMatches()">${multiExpHeadOptions(selectedHeadId)}</select>
+        </div>
+        <div><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.openCreateHead()">Create main category</button></div>
+        <div>
+          <label class="label">Subcategory name</label>
+          <input class="input" id="exp-new-sub" maxlength="120" oninput="Finance.paintSubMatches()" />
+        </div>
+        <div id="exp-new-sub-matches" style="display:grid;gap:8px;"></div>
+        <p id="exp-new-sub-error" style="color:var(--danger);margin:0;min-height:20px;"></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" id="exp-new-sub-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="Finance.saveNewSubcategory()">Save</button>
+        </div>
+      </div>`;
+    document.body.appendChild(multiExpSubOverlay);
+    document.getElementById("exp-new-sub-cancel")?.addEventListener("click", closeAddSubcategory);
+    paintSubMatches();
+    document.getElementById("exp-new-sub")?.focus();
+  }
+
+  function openCreateHead() {
+    if (!multiExpSubOverlay || !multiExp) return;
+    closeCreateHead();
+    multiExpHeadOverlay = document.createElement("div");
+    multiExpHeadOverlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:3010;";
+    multiExpHeadOverlay.innerHTML = `
+      <div class="card" style="width:min(100%,520px);padding:20px;display:grid;gap:12px;">
+        <h3 style="margin:0;">Create main category</h3>
+        <div>
+          <label class="label">Main category name</label>
+          <input class="input" id="exp-new-head" maxlength="120" oninput="Finance.paintHeadMatches()" />
+        </div>
+        <div id="exp-new-head-matches" style="display:grid;gap:8px;"></div>
+        <p id="exp-new-head-error" style="color:var(--danger);margin:0;min-height:20px;"></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="btn btn-secondary" id="exp-new-head-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" onclick="Finance.saveNewHead()">Save</button>
+        </div>
+      </div>`;
+    document.body.appendChild(multiExpHeadOverlay);
+    document.getElementById("exp-new-head-cancel")?.addEventListener("click", closeCreateHead);
+    paintHeadMatches();
+    document.getElementById("exp-new-head")?.focus();
+  }
+
+  function pickHeadName(id) {
+    const head = document.getElementById("exp-new-sub-head");
+    const err = document.getElementById("exp-new-head-error");
+    if (!head || !multiExp) return;
+    head.innerHTML = multiExpHeadOptions(id);
+    head.value = String(id);
+    if (err) err.textContent = "";
+    closeCreateHead();
+    paintSubMatches();
+    document.getElementById("exp-new-sub")?.focus();
+  }
+
+  async function saveNewHead() {
+    const input = document.getElementById("exp-new-head");
+    const err = document.getElementById("exp-new-head-error");
+    if (!input || !err || !multiExp) return;
+    const name = String(input.value || "").trim();
+    err.textContent = "";
+    if (!name) {
+      err.textContent = "Enter a name";
+      return;
+    }
+    const existing = multiExpExactHead(name);
+    if (existing) {
+      pickHeadName(existing.id);
+      return;
+    }
+    try {
+      const created = await ctx.api("/expenses/heads", { method: "POST", body: JSON.stringify({ name }) });
+      await multiExpReloadHeads();
+      const head = multiExp.heads.find(h => String(h.id) === String(created?.id)) || multiExpExactHead(name);
+      if (!head) throw new Error("Category was not saved");
+      pickHeadName(head.id);
+    } catch (e) {
+      err.textContent = e.message || "Couldn't save main category";
+    }
+  }
+
+  function pickSubName(id) {
+    if (!multiExpSubOverlay || !multiExp) return;
+    const s = multiExp.sets.find(x => x.id === Number(multiExpSubOverlay.dataset.setId));
+    if (!s) return;
+    s.subId = String(id);
+    const line = multiExpEnsureLine(s);
+    closeAddSubcategory();
+    renderMultiExpForm(line?.id);
+  }
+
+  async function saveNewSubcategory() {
+    const head = document.getElementById("exp-new-sub-head");
+    const input = document.getElementById("exp-new-sub");
+    const err = document.getElementById("exp-new-sub-error");
+    if (!multiExpSubOverlay || !head || !input || !err || !multiExp) return;
+    const s = multiExp.sets.find(x => x.id === Number(multiExpSubOverlay.dataset.setId));
+    if (!s) return;
+    const headId = String(head.value || "");
+    const name = String(input.value || "").trim();
+    err.textContent = "";
+    if (!headId) {
+      err.textContent = "Choose a main category.";
+      return;
+    }
+    if (!name) {
+      err.textContent = "Enter a name";
+      return;
+    }
+    const existing = multiExpExactSub(headId, name);
+    if (existing) {
+      s.subId = String(existing.id);
+      const line = multiExpEnsureLine(s);
+      closeAddSubcategory();
+      renderMultiExpForm(line?.id);
+      return;
+    }
+    try {
+      const created = await ctx.api(`/expenses/heads/${headId}/subheads`, { method: "POST", body: JSON.stringify({ name }) });
+      await multiExpReloadHeads();
+      const sub = multiExp.subs.find(x => String(x.id) === String(created?.id)) || multiExpExactSub(headId, name);
+      if (!sub) throw new Error("Subcategory was not saved");
+      s.subId = String(sub.id);
+      const line = multiExpEnsureLine(s);
+      closeAddSubcategory();
+      renderMultiExpForm(line?.id);
+    } catch (e) {
+      err.textContent = e.message || "Couldn't save subcategory";
+    }
+  }
+
   async function quickMultipleExpenses() {
     keepMultiExp = true;
     ctx.closeDetail?.();
@@ -978,13 +1209,7 @@ const Finance = (() => {
     } finally { ctx.hideLoading?.(); }
     if (multiExp !== state) return;
     state.sources = Array.isArray(sources) ? sources : [];
-    state.heads = (Array.isArray(heads) ? heads : []).map(h => ({ id: h.id, name: h.name }));
-    const subs = [];
-    (Array.isArray(heads) ? heads : []).forEach(h => (h.subheads || []).forEach(s => {
-      subs.push({ id: s.id, name: s.name, headId: h.id, headName: h.name });
-    }));
-    subs.sort((a, b) => `${a.name} — ${a.headName}`.localeCompare(`${b.name} — ${b.headName}`));
-    state.subs = subs;
+    multiExpApplyHeads(Array.isArray(heads) ? heads : []);
     state.sets = [multiExpNewSet()];
     renderMultiExpForm();
   }
@@ -4707,7 +4932,7 @@ const Finance = (() => {
 
 // @slice 07-public
   return {
-    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubChange, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintSingleExpenseBalance, loadNeedsAction,
+    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubChange, openAddSubcategory, openCreateHead, saveNewHead, saveNewSubcategory, pickHeadName, pickSubName, paintHeadMatches, paintSubMatches, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintSingleExpenseBalance, loadNeedsAction,
     setHubMode, setChip, setHubSearch, setBrowseSection, setShowSettled, setReportTab,
     showAp, showAr, showExpenses, showRevenue, showCost, showPnl, showFreight,
     showRouteCollections, openRouteCollection, openRouteCustomer, backRouteCustomers, printRouteCollection,

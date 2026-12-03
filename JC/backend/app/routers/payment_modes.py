@@ -63,6 +63,16 @@ def payment_account_balances(
     return account_balances(db)
 
 
+@router.get("/paid-from")
+def paid_from_parties(
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_any_permission("finance.write", "ap.write", "ar.write")),
+):
+    from app.services.party_settlement import paid_from_choices
+
+    return paid_from_choices(db)
+
+
 @router.post("", response_model=PaymentModePublic, status_code=status.HTTP_201_CREATED)
 def create_payment_mode(
     body: PaymentModeIn,

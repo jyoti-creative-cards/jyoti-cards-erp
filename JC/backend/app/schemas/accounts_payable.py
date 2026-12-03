@@ -74,6 +74,8 @@ class ApSettlementIn(BaseModel):
     comment: Optional[str] = None
     value_date: Optional[date] = None
     payment_mode_id: Optional[int] = None
+    paid_from_kind: Optional[str] = Field(None, max_length=20)
+    paid_from_id: Optional[int] = None
     confirm_duplicate: bool = False
 
 

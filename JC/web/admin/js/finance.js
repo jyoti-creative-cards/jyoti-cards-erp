@@ -120,6 +120,102 @@ const Finance = (() => {
     paintBookBalance(lineId, accountBalanceText(document.getElementById(selectId)?.value || ""));
   }
 
+  let paidFromChoices = null;
+
+  function parsePaidFrom(value) {
+    const raw = String(value || "");
+    const cut = raw.indexOf(":");
+    if (cut <= 0) return null;
+    const kind = raw.slice(0, cut);
+    const id = parseInt(raw.slice(cut + 1), 10);
+    if (!["account", "customer", "vendor"].includes(kind) || !id) return null;
+    return { kind, id };
+  }
+
+  function paidFromBucket(kind) {
+    if (kind === "account") return "accounts";
+    if (kind === "customer") return "customers";
+    return "vendors";
+  }
+
+  function paidFromRow(value) {
+    const parsed = parsePaidFrom(value);
+    if (!parsed || !paidFromChoices) return null;
+    return (paidFromChoices[paidFromBucket(parsed.kind)] || []).find(item => String(item.id) === String(parsed.id)) || null;
+  }
+
+  function paidFromName(value) {
+    return paidFromRow(value)?.name || "";
+  }
+
+  function paidFromBalanceFromValue(value) {
+    if (!parsePaidFrom(value)) return "";
+    if (!paidFromChoices || paidFromChoices.failed) return "Balance could not be loaded";
+    const row = paidFromRow(value);
+    if (!row || row.balance == null || row.balance === "") return "Balance could not be loaded";
+    return `Balance ${fmtPrice(row.balance)}`;
+  }
+
+  function paintPaidFromBalance(selectId, lineId) {
+    const sel = document.getElementById(selectId);
+    const value = sel?.value || "";
+    if (!value) {
+      paintBookBalance(lineId, "");
+      return;
+    }
+    paintBookBalance(lineId, paidFromBalanceFromValue(value));
+  }
+
+  function filterPaidFrom(selectId, query) {
+    const q = String(query || "").trim().toLowerCase();
+    const sel = document.getElementById(selectId);
+    if (!sel) return;
+    for (const opt of sel.options) {
+      if (!opt.value) {
+        opt.hidden = false;
+        continue;
+      }
+      opt.hidden = !!(q && !opt.textContent.toLowerCase().includes(q));
+    }
+  }
+
+  function paidFromOption(kind, row, selected) {
+    const value = `${kind}:${row.id}`;
+    return `<option value="${value}" data-balance="${ctx.esc(String(row.balance))}"${selected === value ? " selected" : ""}>${ctx.esc(row.name)}</option>`;
+  }
+
+  function paidFromSelectHtml(selectId, lineId, excludeVendorId, selected) {
+    if (!paidFromChoices || paidFromChoices.failed) {
+      return `<p style="color:var(--danger);margin:0 0 12px;">Balance could not be loaded.</p>`;
+    }
+    const accounts = paidFromChoices.accounts || [];
+    const customers = paidFromChoices.customers || [];
+    const vendors = (paidFromChoices.vendors || []).filter(row => String(row.id) !== String(excludeVendorId || ""));
+    const groups = [
+      ["Accounts", "account", accounts],
+      ["Customers", "customer", customers],
+      ["Vendors", "vendor", vendors],
+    ].filter(([, , rows]) => rows.length);
+    if (!groups.length) return `<p style="font-size:13px;color:var(--muted);margin:0 0 12px;">Nothing to pay from yet.</p>`;
+    return `<label class="label">Paid from</label>
+      <input class="input" placeholder="Find account, customer, or vendor" style="margin-bottom:8px;" oninput="Finance.filterPaidFrom('${selectId}', this.value)" />
+      <select class="input" id="${selectId}" style="margin-bottom:4px;width:100%;" onchange="Finance.paintPaidFromBalance('${selectId}','${lineId}')">
+        <option value="">— Select —</option>
+        ${groups.map(([label, kind, rows]) => `<optgroup label="${ctx.esc(label)}">${rows.map(row => paidFromOption(kind, row, selected)).join("")}</optgroup>`).join("")}
+      </select>
+      <p id="${lineId}" style="${BALANCE_RED}display:none;margin:0 0 12px;"></p>`;
+  }
+
+  async function loadPaidFromChoices() {
+    try {
+      paidFromChoices = await ctx.api("/payment-modes/paid-from", {}, 0) || { accounts: [], customers: [], vendors: [] };
+      paidFromChoices.failed = false;
+    } catch (e) {
+      paidFromChoices = { failed: true, accounts: [], customers: [], vendors: [] };
+      ctx.toast(e.message, "error");
+    }
+  }
+
   function paintSingleExpenseBalance() {
     paintBookBalance("exp-source-bal", accountBalanceText(document.getElementById("exp-source")?.value || ""));
     paintBookBalance("exp-sub-bal", subBalanceText(document.getElementById("exp-sub")?.value || ""));
@@ -513,16 +609,7 @@ const Finance = (() => {
       : `<label class="label">Vendor</label>
          <input id="vp-q" class="input" placeholder="Name or phone" oninput="Finance.onVendorPaySearch(this.value)" style="margin-bottom:8px;" />
          <div id="vp-hits"></div>`;
-    const modeBlock = vendorPay.modesFailed
-      ? `<p style="color:var(--danger);margin:0 0 12px;">Couldn't load payment modes.</p>`
-      : vendorPay.modes.length
-        ? `<label class="label">Payment mode</label>
-           <select class="input" id="vp-mode" style="margin-bottom:4px;width:100%;" onchange="Finance.paintPickedBalance('vp-mode','vp-bal')">
-             <option value="">— Select mode —</option>
-             ${vendorPay.modes.map(m => `<option value="${m.id}"${String(vendorPay.modeId) === String(m.id) ? " selected" : ""}>${ctx.esc(m.name)}</option>`).join("")}
-           </select>
-           <p id="vp-bal" style="${BALANCE_RED}display:none;margin:0 0 12px;"></p>`
-        : "";
+    const modeBlock = paidFromSelectHtml("vp-mode", "vp-bal", picked?.id, vendorPay.modeId);
     host.innerHTML = `
       <div class="card" style="padding:20px;max-width:480px;">
         <h3 style="margin:0 0 12px;">Record vendor payment</h3>
@@ -539,23 +626,16 @@ const Finance = (() => {
         <button type="button" class="btn btn-primary" onclick="Finance.reviewVendorPay()">Review</button>
       </div>`;
     host.scrollIntoView?.({ block: "start" });
-    paintPickedBalance("vp-mode", "vp-bal");
+    paintPaidFromBalance("vp-mode", "vp-bal");
   }
 
   async function quickVendorPayment() {
     keepVendorPay = true;
     showVendorPayScreen();
     keepVendorPay = false;
-    vendorPay = { vendor: null, modes: [], modesFailed: false, date: todayIstInput(), amount: "", modeId: "", ref: "", note: "", modeName: "" };
+    vendorPay = { vendor: null, date: todayIstInput(), amount: "", modeId: "", ref: "", note: "", modeName: "" };
     vendorPayHits = [];
-    try {
-      vendorPay.modes = await ctx.api("/payment-modes?active_only=true", {}, 0) || [];
-      await loadBookBalances();
-    } catch (e) {
-      vendorPay.modes = [];
-      vendorPay.modesFailed = true;
-      ctx.toast(e.message, "error");
-    }
+    await loadPaidFromChoices();
     renderVendorPayForm();
   }
 
@@ -588,23 +668,24 @@ const Finance = (() => {
     const hit = vendorPayHits.find(r => Number(r.id) === Number(id));
     if (!hit || !vendorPay) return;
     Object.assign(vendorPay, readVendorPayFields());
+    const pickedFrom = parsePaidFrom(vendorPay.modeId);
+    if (pickedFrom && pickedFrom.kind === "vendor" && Number(pickedFrom.id) === Number(hit.id)) vendorPay.modeId = "";
     vendorPay.vendor = hit;
     renderVendorPayForm();
   }
 
   function reviewVendorPay() {
     if (!vendorPay) return;
-    if (vendorPay.modesFailed) return ctx.toast("Couldn't load payment modes", "error");
+    if (paidFromChoices?.failed) return ctx.toast("Balance could not be loaded", "error");
     const fields = readVendorPayFields();
     Object.assign(vendorPay, fields);
     if (!vendorPay.vendor) return ctx.toast("Select a vendor", "error");
     if (!fields.date) return ctx.toast("Pick the date", "error");
     const amount = Number(fields.amount);
     if (!Number.isFinite(amount) || amount <= 0) return ctx.toast("Enter a valid amount", "error");
-    if (vendorPay.modes.length && !fields.modeId) return ctx.toast("Select the account", "error");
+    if (!parsePaidFrom(fields.modeId)) return ctx.toast("Choose paid from", "error");
     if (!String(fields.ref || "").trim()) return ctx.toast("Reference required", "error");
-    const mode = vendorPay.modes.find(m => String(m.id) === String(fields.modeId));
-    vendorPay.modeName = mode?.name || "";
+    vendorPay.modeName = paidFromName(fields.modeId);
     vendorPay.amountNumber = amount;
     const host = document.getElementById("finance-needs");
     if (!host) return;
@@ -615,8 +696,8 @@ const Finance = (() => {
           ${ctx.reviewRow("Vendor", partyWithCity(vendorPay.vendor))}
           ${ctx.reviewRow("Date", fmtDocDate(fields.date))}
           ${ctx.reviewRow("Amount", fmtPrice(amount))}
-          ${ctx.reviewRow("Payment mode", vendorPay.modeName || "—")}
-          ${accountBalanceText(vendorPay.modeId) ? `<p style="${BALANCE_RED}margin:4px 0;">${ctx.esc(accountBalanceText(vendorPay.modeId))}</p>` : ""}
+          ${ctx.reviewRow("Paid from", vendorPay.modeName || "—")}
+          ${paidFromBalanceFromValue(vendorPay.modeId) ? `<p style="${BALANCE_RED}margin:4px 0;">${ctx.esc(paidFromBalanceFromValue(vendorPay.modeId))}</p>` : ""}
           ${ctx.reviewRow("Reference", fields.ref.trim())}
           ${ctx.reviewRow("Note", fields.note.trim() || "—")}
         </div>
@@ -636,16 +717,20 @@ const Finance = (() => {
     if (!pay?.vendor) return;
     const ref = String(pay.ref || "").trim();
     const comment = String(pay.note || "").trim();
-    const paymentModeId = pay.modeId ? parseInt(pay.modeId, 10) : undefined;
+    const picked = parsePaidFrom(pay.modeId);
+    if (!picked) return ctx.toast("Choose paid from", "error");
+    const payload = {
+      payment_ref: ref,
+      paid_from_kind: picked.kind,
+      paid_from_id: picked.id,
+      amount: pay.amountNumber,
+      value_date: pay.date || undefined,
+      comment: comment || undefined,
+    };
+    if (picked.kind === "account") payload.payment_mode_id = picked.id;
     ctx.showLoading?.();
     try {
-      const res = await postPayment(`/accounts-payable/vendor/${pay.vendor.id}/record-payment`, {
-        payment_ref: ref,
-        payment_mode_id: paymentModeId,
-        amount: pay.amountNumber,
-        value_date: pay.date || undefined,
-        comment: comment || undefined,
-      });
+      const res = await postPayment(`/accounts-payable/vendor/${pay.vendor.id}/record-payment`, payload);
       ctx.toast(res.message || "Payment recorded", "success");
       showPaymentDone({
         title: "Paid",
@@ -654,6 +739,7 @@ const Finance = (() => {
         receipt: ref || (res.id ? `#${res.id}` : ""),
         comment,
         mode: res.payment_mode || pay.modeName,
+        modeLabel: "Paid from",
         againFn: "Finance.quickVendorPayment()",
       });
     } catch (e) { if (!e.cancelled) ctx.toast(e.message, "error"); }
@@ -1830,7 +1916,7 @@ const Finance = (() => {
     return fmtPrice(value);
   }
 
-  function showPaymentDone({ title, party, amount, valueDate, receipt, comment, mode, againFn }) {
+  function showPaymentDone({ title, party, amount, valueDate, receipt, comment, mode, modeLabel, againFn }) {
     ctx.openDetail?.(title, `
       <div class="review-block">
         ${ctx.reviewRow("Party", party)}
@@ -1838,14 +1924,14 @@ const Finance = (() => {
         ${valueDate ? ctx.reviewRow("Date", fmtDocDate(valueDate)) : ""}
         ${ctx.reviewRow("Receipt no.", receipt || "—")}
         ${ctx.reviewRow("Comment", comment || "—")}
-        ${ctx.reviewRow("Cash / Bank", mode || "—")}
+        ${ctx.reviewRow(modeLabel || "Cash / Bank", mode || "—")}
       </div>`,
       `<button class="btn btn-primary" style="flex:1;" onclick="App.closeDetail();${againFn}">Create another payment</button>
        <button class="btn btn-secondary" style="flex:1;" onclick="App.closeDetail()">Done</button>`,
       "sm");
   }
 
-  function settleSuccess({ title, party, amount, balanceAfter, valueDate, reopenFn, receipt, comment, mode }) {
+  function settleSuccess({ title, party, amount, balanceAfter, valueDate, reopenFn, receipt, comment, mode, modeLabel }) {
     ctx.openDetail?.(title, `
       <div class="doc-success-banner">
         <strong>Payment settled</strong>
@@ -1857,7 +1943,7 @@ const Finance = (() => {
         ${valueDate ? ctx.reviewRow("Date", fmtDocDate(valueDate)) : ""}
         ${ctx.reviewRow("Receipt no.", receipt || "—")}
         ${ctx.reviewRow("Comment", comment || "—")}
-        ${ctx.reviewRow("Cash / Bank", mode || "—")}
+        ${ctx.reviewRow(modeLabel || "Cash / Bank", mode || "—")}
         ${ctx.reviewRow(Number(balanceAfter) < 0 ? "Credit after" : "Balance after", Number(balanceAfter) < 0 ? fmtPrice(Math.abs(balanceAfter)) : fmtPrice(balanceAfter))}
       </div>`,
       `<button class="btn btn-primary" style="flex:1;" onclick="App.closeDetail();${reopenFn}">Open party</button>
@@ -2208,26 +2294,8 @@ const Finance = (() => {
     if (title) title.textContent = "Pay";
     const footerBtn = document.querySelector("#settle-modal .btn-primary");
     if (footerBtn) footerBtn.textContent = "Pay";
-    let paymentModesLoadFailed = false;
-    try {
-      paymentModes = await ctx.api("/payment-modes?active_only=true", {}, 30000) || [];
-      await loadBookBalances();
-    } catch (e) {
-      paymentModes = [];
-      paymentModesLoadFailed = true;
-      ctx.toast?.(e.message || "Could not load payment modes", "error");
-    }
-    const modeOpts = paymentModesLoadFailed
-      ? `<p style="font-size:13px;color:var(--danger);margin:0 0 12px;">Couldn't load payment modes — <a href="#" onclick="event.preventDefault();Finance.openSettle()">retry</a>. You can still pay; you'll be asked for a mode if one is required.</p>`
-      : paymentModes.length
-      ? `<label class="label">Payment mode</label>
-        <select class="input" id="settle-mode" style="margin-bottom:4px;width:100%;" onchange="Finance.paintPickedBalance('settle-mode','settle-bal')">
-          <option value="">— Select mode —</option>
-          ${paymentModes.map(m => `<option value="${m.id}">${ctx.esc(m.name)}</option>`).join("")}
-        </select>
-        <p id="settle-bal" style="${BALANCE_RED}display:none;margin:0 0 4px;"></p>
-        <p style="font-size:12px;color:var(--muted);margin:0 0 12px;">Add modes in Setup → Payment Modes.</p>`
-      : `<p style="font-size:13px;color:var(--muted);margin:0 0 12px;">No payment modes yet — <button type="button" class="btn btn-ghost btn-sm" onclick="Finance.closeSettle();App.showView('setup');App.showSetupTab('paymodes')">add in Setup</button></p>`;
+    await loadPaidFromChoices();
+    const modeOpts = paidFromSelectHtml("settle-mode", "settle-bal", currentVendor, "");
     document.getElementById("settle-body").innerHTML = `
       <div class="review-block" style="margin-bottom:16px;">
         ${ctx.reviewRow("Vendor", apDetail.vendor_label)}
@@ -2248,6 +2316,7 @@ const Finance = (() => {
       <span id="settle-file-label" style="font-size:12px;color:var(--muted);"></span>`;
     document.getElementById("settle-modal").classList.remove("hidden");
     settleFile = null;
+    paintPaidFromBalance("settle-mode", "settle-bal");
   }
 
   function onApSettleAmount() {
@@ -2271,8 +2340,9 @@ const Finance = (() => {
     const amount = parseFloat(document.getElementById("settle-amount")?.value || "0");
     const comment = (document.getElementById("settle-comment")?.value || "").trim() || null;
     const modeRaw = document.getElementById("settle-mode")?.value || "";
-    const payment_mode_id = modeRaw ? parseInt(modeRaw, 10) : null;
-    if (paymentModes.length && !payment_mode_id) return ctx.toast("Select payment mode", "error");
+    const picked = parsePaidFrom(modeRaw);
+    if (paidFromChoices?.failed) return ctx.toast("Balance could not be loaded", "error");
+    if (!picked) return ctx.toast("Choose paid from", "error");
     if (!ref) return ctx.toast("Enter payment reference", "error");
     if (!amount || amount <= 0) return ctx.toast("Enter valid amount", "error");
     const valueDate = (document.getElementById("settle-date")?.value || "").trim();
@@ -2295,8 +2365,16 @@ const Finance = (() => {
         if (!res.ok) throw new Error("Receipt upload failed");
         key = (await res.json()).key;
       }
-      const body = { payment_ref: ref, amount, payment_receipt_key: key, comment, value_date: valueDate };
-      if (payment_mode_id) body.payment_mode_id = payment_mode_id;
+      const body = {
+        payment_ref: ref,
+        amount,
+        payment_receipt_key: key,
+        comment,
+        value_date: valueDate,
+        paid_from_kind: picked.kind,
+        paid_from_id: picked.id,
+      };
+      if (picked.kind === "account") body.payment_mode_id = picked.id;
       const saved = await postPayment(`/accounts-payable/vendor/${currentVendor}/settle`, body);
       ctx.invalidateCache?.("/accounts-payable");
       ctx.invalidateCache?.("/finance");
@@ -2304,7 +2382,7 @@ const Finance = (() => {
       ctx.toast("Paid", "success");
       await openVendorAp(vid);
       const bal = Number(apDetail?.outstanding) || 0;
-      const modeName = paymentModes.find(m => m.id === payment_mode_id)?.name || saved?.payment_mode || "";
+      const modeName = paidFromName(modeRaw) || saved?.payment_mode || "";
       settleSuccess({
         title: "Paid",
         party,
@@ -2314,6 +2392,7 @@ const Finance = (() => {
         receipt: ref || (saved?.id ? `#${saved.id}` : ""),
         comment: comment || "",
         mode: modeName,
+        modeLabel: "Paid from",
         reopenFn: `Finance.openVendorAp(${vid})`,
       });
       loadApList();
@@ -4968,7 +5047,7 @@ const Finance = (() => {
 
 // @slice 07-public
   return {
-    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubChange, openAddSubcategory, openCreateHead, saveNewHead, saveNewSubcategory, pickHeadName, pickSubName, paintHeadMatches, paintSubMatches, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintSingleExpenseBalance, loadNeedsAction,
+    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubChange, openAddSubcategory, openCreateHead, saveNewHead, saveNewSubcategory, pickHeadName, pickSubName, paintHeadMatches, paintSubMatches, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintPaidFromBalance, filterPaidFrom, paintSingleExpenseBalance, loadNeedsAction,
     setHubMode, setChip, setHubSearch, setBrowseSection, setShowSettled, setReportTab,
     showAp, showAr, showExpenses, showRevenue, showCost, showPnl, showFreight,
     showRouteCollections, openRouteCollection, openRouteCustomer, backRouteCustomers, printRouteCollection,

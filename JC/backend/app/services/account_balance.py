@@ -70,6 +70,9 @@ def _payment_amounts(db: Session, model, modes: list[PaymentMode]) -> tuple[dict
     for row in rows:
         if row.id in reversed_ids:
             continue
+        mode_key = norm_name(row.payment_mode)
+        if mode_key.startswith(("from customer ", "from vendor ", "to vendor ")):
+            continue
         amount = abs(Decimal(str(row.amount or 0)))
         mode = by_name.get(norm_name(row.payment_mode))
         if mode is None:

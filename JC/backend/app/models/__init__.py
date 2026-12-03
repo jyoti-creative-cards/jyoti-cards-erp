@@ -35,6 +35,7 @@ from app.models.sticker_print import StickerPrint
 from app.models.whatsapp_message import WhatsAppMessage
 from app.models.runtime_flag import RuntimeFlag
 from app.models.board import StickyNote, TextEvent, TileNote
+from app.models.party_settlement import PartySettlement
 
 __all__ = [
     "ActivityLog", "AddonProduct", "AddonStockLedger", "CatalogAddonLink", "CatalogAlternative",
@@ -45,7 +46,7 @@ __all__ = [
     "VendorOrder", "VendorOrderLine", "VendorOrderPlacement", "VendorOpenLine",
     "StockBalance", "StockLedger", "StockReceipt", "StockReceiptLine",
     "StockJournal", "StockJournalLine", "OurCatalog", "OurCatalogLine", "OurCatalogAssignment", "OurCatalogIssue",
-    "DebitNote", "VendorApAccount", "ApLedgerEntry",
+    "DebitNote", "VendorApAccount", "ApLedgerEntry", "PartySettlement",
     "StickerLabel", "StickerPrint",
     "WhatsAppMessage",
 ]

@@ -37,6 +37,51 @@ def _already_reversed_ap(db: Session, entry_id: int) -> bool:
     )
 
 
+def _follow_customer_side(db: Session, entry_id: int, reason: str, actor_type: str, actor_id: Optional[int], actor_name: str, void: bool) -> None:
+    from app.models.party_settlement import PartySettlement
+
+    row = (
+        db.query(PartySettlement)
+        .filter(PartySettlement.source_kind == "customer", PartySettlement.source_entry_id == entry_id)
+        .first()
+    )
+    if row and row.payee_entry_id and not _already_reversed_ap(db, row.payee_entry_id):
+        reverse_ap_payment(
+            db, entry_id=row.payee_entry_id, reason=reason, actor_type=actor_type,
+            actor_id=actor_id, actor_name=actor_name, void=void, follow=False,
+        )
+
+
+def _follow_vendor_side(db: Session, entry_id: int, reason: str, actor_type: str, actor_id: Optional[int], actor_name: str, void: bool) -> None:
+    from app.models.party_settlement import PartySettlement
+
+    row = db.query(PartySettlement).filter(PartySettlement.payee_entry_id == entry_id).first()
+    if row is not None:
+        if not row.source_entry_id:
+            return
+        if row.source_kind == "customer" and not _already_reversed_ar(db, row.source_entry_id):
+            reverse_ar_payment(
+                db, entry_id=row.source_entry_id, reason=reason, actor_type=actor_type,
+                actor_id=actor_id, actor_name=actor_name, void=void, follow=False,
+            )
+        elif row.source_kind == "vendor" and not _already_reversed_ap(db, row.source_entry_id):
+            reverse_ap_payment(
+                db, entry_id=row.source_entry_id, reason=reason, actor_type=actor_type,
+                actor_id=actor_id, actor_name=actor_name, void=void, follow=False,
+            )
+        return
+    row = (
+        db.query(PartySettlement)
+        .filter(PartySettlement.source_kind == "vendor", PartySettlement.source_entry_id == entry_id)
+        .first()
+    )
+    if row and row.payee_entry_id and not _already_reversed_ap(db, row.payee_entry_id):
+        reverse_ap_payment(
+            db, entry_id=row.payee_entry_id, reason=reason, actor_type=actor_type,
+            actor_id=actor_id, actor_name=actor_name, void=void, follow=False,
+        )
+
+
 def reverse_ar_payment(
     db: Session,
     *,
@@ -46,6 +91,7 @@ def reverse_ar_payment(
     actor_id: Optional[int],
     actor_name: str,
     void: bool = False,
+    follow: bool = True,
 ) -> ArLedgerEntry:
     orig = db.get(ArLedgerEntry, entry_id)
     if not orig or orig.entry_type != "payment":
@@ -72,6 +118,8 @@ def reverse_ar_payment(
     )
     db.add(entry)
     db.flush()
+    if follow:
+        _follow_customer_side(db, entry_id, reason, actor_type, actor_id, actor_name, void)
     return entry
 
 
@@ -84,6 +132,7 @@ def reverse_ap_payment(
     actor_id: Optional[int],
     actor_name: str,
     void: bool = False,
+    follow: bool = True,
 ) -> ApLedgerEntry:
     orig = db.get(ApLedgerEntry, entry_id)
     if not orig or orig.entry_type != "payment":
@@ -110,4 +159,6 @@ def reverse_ap_payment(
     )
     db.add(entry)
     db.flush()
+    if follow:
+        _follow_vendor_side(db, entry_id, reason, actor_type, actor_id, actor_name, void)
     return entry

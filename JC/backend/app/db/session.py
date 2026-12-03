@@ -103,7 +103,7 @@ def init_db() -> None:
         StockJournal, StockJournalLine,
         CustomerArAccount, ArLedgerEntry, PaymentMode,
         StockBalance, StockLedger, StockReceipt, StockReceiptLine,
-        DebitNote, VendorApAccount, ApLedgerEntry, ManualLoss,
+        DebitNote, VendorApAccount, ApLedgerEntry, PartySettlement, ManualLoss,
         CustomerReturn, CustomerReturnLine,
         StickerLabel, StickerPrint,
         WhatsAppMessage,

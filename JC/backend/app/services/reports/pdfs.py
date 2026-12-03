@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 from io import BytesIO
 from typing import Optional
 from xml.sax.saxutils import escape
@@ -71,10 +72,54 @@ def _doc() -> tuple[SimpleDocTemplate, list, object]:
     return doc, buf, styles
 
 
+def _statement_day(entry) -> str:
+    """The date printed on the statement. A bill uses its bill date."""
+    return _pdf_day(entry.get("display_date") or entry.get("value_date") or entry.get("created_at"))
+
+
+def _statement_sort_id(entry) -> int:
+    try:
+        return int(entry.get("id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _order_statement_entries(entries: list) -> list:
+    """Oldest date first, then the order the row was stored.
+
+    The running balance is recomputed in that order. A receipt dated the 23rd
+    that was typed after a sale dated the 25th still prints on the 23rd, and
+    the 25th continues from the balance after that receipt.
+    """
+    ordered = sorted(entries, key=lambda entry: (_statement_day(entry), _statement_sort_id(entry)))
+    running = Decimal("0.00")
+    out = []
+    for entry in ordered:
+        signed = Decimal(str(entry.get("signed_amount") or "0")).quantize(Decimal("0.01"))
+        if not entry.get("memo"):
+            running = (running + signed).quantize(Decimal("0.01"))
+        stamped = dict(entry)
+        stamped["running_balance"] = format(running, "f")
+        out.append(stamped)
+    return out
+
+
+def _sales_receipt(entry) -> tuple[str, str]:
+    """Sales increases what they owe. A receipt decreases it. Each has its own column."""
+    if entry.get("memo"):
+        return _money(entry.get("display_amount") or entry.get("amount") or 0), ""
+    signed = Decimal(str(entry.get("signed_amount") or "0")).quantize(Decimal("0.01"))
+    if signed > 0:
+        return _money(signed), ""
+    if signed < 0:
+        return "", _money(-signed)
+    return "", ""
+
+
 def _entry_in_span(entry, start: Optional[date], end: Optional[date]) -> bool:
     if start is None and end is None:
         return True
-    day = _pdf_day(entry.get("value_date") or entry.get("display_date") or entry.get("created_at"))
+    day = _statement_day(entry)
     if len(day) < 10:
         return False
     if start is not None and day < start.isoformat():
@@ -98,6 +143,7 @@ def render_ar_statement_pdf(
     entries = build_ar_ledger(db, customer_id)
     if not include_agent:
         entries = [e for e in entries if not e.get("on_agent")]
+    entries = _order_statement_entries(entries)
     start = from_date if from_date is not None else day
     end = to_date if to_date is not None else day
     if start is not None or end is not None:
@@ -121,7 +167,7 @@ def render_ar_statement_pdf(
         ),
         Spacer(1, 10),
     ]
-    rows = [["Date", "Type", "Particulars", "Amount", "Balance"]]
+    rows = [["Date", "Type", "Particulars", "Sales", "Receipt", "Balance"]]
     lines_by: dict[int, list] = {}
     if details:
         from collections import defaultdict
@@ -139,11 +185,13 @@ def render_ar_statement_pdf(
             ):
                 lines_by[int(ln.bill_id)].append(ln)
     for e in entries:
+        sales, receipt = _sales_receipt(e)
         rows.append([
-            _pdf_day(e.get("value_date") or e.get("created_at")),
+            _statement_day(e),
             e.get("entry_type") or "",
             (e.get("display_name") or e.get("description") or "")[:80],
-            _money(e.get("display_amount") or e.get("signed_amount") or e.get("amount")),
+            sales,
+            receipt,
             _money(e.get("running_balance")),
         ])
         if details and e.get("bill_id"):
@@ -154,8 +202,9 @@ def render_ar_statement_pdf(
                     f"{ln.our_product_id} × {ln.quantity_shipped} @ {_money(ln.unit_price)}",
                     _money(ln.line_total),
                     "",
+                    "",
                 ])
-    t = Table(rows, colWidths=[70, 70, 200, 80, 80])
+    t = Table(rows, colWidths=[62, 58, 180, 70, 70, 76])
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e2e8f0")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),

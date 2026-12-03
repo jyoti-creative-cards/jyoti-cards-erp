@@ -1805,6 +1805,31 @@ const Finance = (() => {
     });
   }
 
+  function oldestFirst(rows) {
+    return [...(rows || [])].sort((a, b) => {
+      const da = entryDay(a);
+      const db = entryDay(b);
+      if (da !== db) return da < db ? -1 : 1;
+      const ia = Number(a.id || a.receipt_id) || 0;
+      const ib = Number(b.id || b.receipt_id) || 0;
+      return ia - ib;
+    });
+  }
+
+  function salesReceiptAmounts(e) {
+    if (e.memo) return { sales: e.display_amount || "", receipt: "" };
+    const signed = Number(e.signed_amount);
+    if (!Number.isFinite(signed) || signed === 0) return { sales: "", receipt: "" };
+    if (signed > 0) return { sales: e.signed_amount, receipt: "" };
+    const receipt = e.amount != null && e.amount !== "" ? e.amount : String(Math.abs(signed));
+    return { sales: "", receipt };
+  }
+
+  function moneyAmountCell(value) {
+    if (value === "" || value == null) return "";
+    return fmtPrice(value);
+  }
+
   function showPaymentDone({ title, party, amount, valueDate, receipt, comment, mode, againFn }) {
     ctx.openDetail?.(title, `
       <div class="review-block">
@@ -2523,13 +2548,15 @@ const Finance = (() => {
   function excelCustomerLedger() {
     if (!currentCustomer || !arDetail) return ctx.toast("Open a party first", "error");
     const typeLabel = { bill: "Bill", credit_note: "Credit Note", opening_balance: "Opening", payment: "Payment", payment_reversal: "Reversal" };
-    const rows = [["When", "Type", "Description", "Amount", "Balance"]];
-    for (const e of newestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange))) {
+    const rows = [["Date", "Type", "Particulars", "Sales", "Receipt", "Balance"]];
+    for (const e of oldestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange))) {
+      const cells = salesReceiptAmounts(e);
       rows.push([
         fmtDocDate(e.display_date || e.value_date || e.created_at),
         typeLabel[e.entry_type] || e.entry_type || "",
         e.display_name || e.description || "",
-        e.display_amount != null && e.display_amount !== "" ? e.display_amount : e.signed_amount,
+        cells.sales,
+        cells.receipt,
         e.running_balance,
       ]);
     }
@@ -2795,25 +2822,41 @@ const Finance = (() => {
     return `<tr><td colspan="${colspan}" style="background:#f8fafc;padding:8px 12px;">${table}</td></tr>`;
   }
 
-  function renderArStatement() {
-    const bills = newestFirst(stampRunningBalance(
-      visibleMoneyEntries(arDetail.entries).filter(e => e.entry_type === "bill" || e.entry_type === "credit_note" || e.entry_type === "opening_balance")
-    ).filter(entryInArRange));
-    if (!bills.length) return OrdersUI.emptyState({ title: arFromDate || arToDate ? "Nothing in these dates" : "No bills yet", sub: arFromDate || arToDate ? "Clear From or To to see the whole ledger." : "Bills appear after you process customer orders." });
+  function arMoneyTable() {
+    const rows = oldestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange));
+    if (!rows.length) {
+      return OrdersUI.emptyState({
+        title: arFromDate || arToDate ? "Nothing in these dates" : "No entries yet",
+        sub: arFromDate || arToDate ? "Clear From or To to see the whole ledger." : "Bills and receipts appear here in date order.",
+      });
+    }
+    const typeLabel = { bill: "Bill", credit_note: "Credit Note", opening_balance: "Opening", payment: "Payment", payment_reversal: "Reversal" };
+    const badgeFor = (type) => (
+      type === "credit_note" ? "badge-green"
+        : type === "opening_balance" ? "badge-blue"
+          : type === "bill" ? "badge-amber"
+            : type === "payment_reversal" ? "badge-red"
+              : "badge-green"
+    );
     return `<div class="card table-wrap"><table class="data"><thead><tr>
-      <th>When</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th>
+      <th>Date</th><th>Type</th><th>Particulars</th><th>Sales</th><th>Receipt</th><th>Balance</th>
     </tr></thead><tbody>
-      ${bills.map(e => {
-        const badgeCls = e.entry_type === "credit_note" ? "badge-green" : e.entry_type === "opening_balance" ? "badge-blue" : "badge-amber";
-        const typeLabel = e.entry_type === "opening_balance" ? "Opening" : e.entry_type === "credit_note" ? "Credit Note" : "Bill";
+      ${rows.map(e => {
+        const cells = salesReceiptAmounts(e);
         return `<tr>
         <td style="font-size:12px;">${fmtDocDate(e.display_date || e.value_date || e.created_at)}</td>
-        <td><span class="badge ${badgeCls}">${typeLabel}</span></td>
+        <td><span class="badge ${badgeFor(e.entry_type)}">${typeLabel[e.entry_type] || ctx.esc(e.entry_type || "")}</span></td>
         <td>${ctx.esc(e.display_name || e.description)}${moneyDocButton(e)}</td>
-        <td>${fmtPrice(e.display_amount != null && e.display_amount !== "" ? e.display_amount : e.signed_amount)}</td>
+        <td>${moneyAmountCell(cells.sales)}</td>
+        <td>${moneyAmountCell(cells.receipt)}</td>
         <td><strong>${fmtPrice(e.running_balance)}</strong></td>
-      </tr>${arExpandedRow(e, 5)}`;}).join("")}
+      </tr>${arExpandedRow(e, 6)}`;
+      }).join("")}
     </tbody></table></div>`;
+  }
+
+  function renderArStatement() {
+    return arMoneyTable();
   }
 
   function moneyChargeLabel(doc) {
@@ -2865,22 +2908,7 @@ const Finance = (() => {
   }
 
   function renderArLedgerFlat() {
-    return `<div class="card table-wrap">
-      <table class="data"><thead><tr>
-        <th>When</th><th>Type</th><th>Description</th><th>Amount</th><th>Balance</th>
-      </tr></thead><tbody>
-        ${newestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange)).map(e => {
-          const badgeCls = e.entry_type === "credit_note" ? "badge-green" : e.entry_type === "opening_balance" ? "badge-blue" : e.entry_type === "bill" ? "badge-amber" : e.entry_type === "payment_reversal" ? "badge-red" : "badge-green";
-          const typeLabel = { bill: "Bill", credit_note: "Credit Note", opening_balance: "Opening", payment: "Payment", payment_reversal: "Reversal" }[e.entry_type] || e.entry_type;
-          return `<tr>
-          <td style="font-size:12px;">${fmtDocDate(e.display_date || e.value_date || e.created_at)}</td>
-          <td><span class="badge ${badgeCls}">${typeLabel}</span></td>
-          <td>${ctx.esc(e.display_name || e.description)}${moneyDocButton(e)}</td>
-          <td>${fmtPrice(e.display_amount != null && e.display_amount !== "" ? e.display_amount : e.signed_amount)}</td>
-          <td><strong>${fmtPrice(e.running_balance)}</strong></td>
-        </tr>${arExpandedRow(e, 5)}`;}).join("")}
-      </tbody></table>
-    </div>`;
+    return arMoneyTable();
   }
 
   function reversedPaymentIds(entries) {

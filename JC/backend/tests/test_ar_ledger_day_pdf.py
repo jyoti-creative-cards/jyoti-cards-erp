@@ -104,3 +104,49 @@ def test_ar_pdf_hides_cancelled_bills(db):
     text = "".join((page.extract_text() or "") for page in PdfReader(BytesIO(render_ar_statement_pdf(db, cust.id))).pages)
     assert "KEEP9" in text
     assert "GONE9" not in text
+
+
+def test_ar_pdf_prints_a_backdated_receipt_before_the_later_sale(db):
+    """A receipt dated the 23rd is stored after a sale dated the 25th.
+    The printed statement must still list the 23rd first, with the sale in
+    Sales and the receipt in Receipt, so the balance adds down the page.
+    """
+    cust = Customer(business_name="Party 225", phone="9876500225", password_hash="x")
+    db.add(cust)
+    db.flush()
+    post_bill_entry(
+        db,
+        customer_id=cust.id,
+        bill_id=1,
+        amount=Decimal("100"),
+        description="Bill Nov 25",
+        actor_type="admin",
+        actor_id=1,
+        actor_name="Test",
+        value_date=date(2026, 11, 25),
+    )
+    post_payment_entry(
+        db,
+        customer_id=cust.id,
+        amount=Decimal("40"),
+        payment_ref="CASH",
+        payment_comment=None,
+        description="Receipt Nov 23",
+        actor_type="admin",
+        actor_id=1,
+        actor_name="Test",
+        value_date=date(2026, 11, 23),
+    )
+    db.commit()
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    text = "".join((page.extract_text() or "") for page in PdfReader(BytesIO(render_ar_statement_pdf(db, cust.id))).pages)
+    assert "Sales" in text
+    assert "Receipt" in text
+    assert text.find("2026-11-23") < text.find("2026-11-25")
+    receipt_at = text.find("2026-11-23")
+    sale_at = text.find("2026-11-25")
+    assert text.find("Rs.-40.00") < sale_at
+    assert text.find("40.00", receipt_at) < sale_at
+    assert "60.00" in text[sale_at:]

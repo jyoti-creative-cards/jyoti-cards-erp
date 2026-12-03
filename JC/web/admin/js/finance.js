@@ -854,6 +854,12 @@ const Finance = (() => {
     return Number.isFinite(n) ? Math.round(n * 100) : 0;
   }
 
+  function multiExpLinePaiseForTotal(s, l) {
+    if (!s.subId) return 0;
+    const amt = document.getElementById(`el-amt-${l.id}`);
+    return multiExpAmountPaise(amt ? amt.value : l.amount);
+  }
+
   function multiExpTotalPaise(lines) {
     return lines.reduce((t, l) => t + multiExpAmountPaise(l.amount), 0);
   }
@@ -899,16 +905,10 @@ const Finance = (() => {
     if (!multiExp) return;
     const s = multiExp.sets.find(x => x.id === Number(setId));
     if (!s) return;
-    const paise = s.lines.reduce((t, l) => {
-      const amt = document.getElementById(`el-amt-${l.id}`);
-      return t + multiExpAmountPaise(amt ? amt.value : l.amount);
-    }, 0);
+    const paise = s.lines.reduce((t, l) => t + multiExpLinePaiseForTotal(s, l), 0);
     const el = document.getElementById(`es-total-${setId}`);
     if (el) el.textContent = `Total ${fmtPrice(paise / 100)}`;
-    const grand = multiExp.sets.reduce((t, set) => t + set.lines.reduce((setTotal, l) => {
-      const amt = document.getElementById(`el-amt-${l.id}`);
-      return setTotal + multiExpAmountPaise(amt ? amt.value : l.amount);
-    }, 0), 0);
+    const grand = multiExp.sets.reduce((t, set) => t + set.lines.reduce((setTotal, l) => setTotal + multiExpLinePaiseForTotal(set, l), 0), 0);
     const grandEl = document.getElementById("es-grand");
     if (grandEl) grandEl.textContent = `Grand total ${fmtPrice(grand / 100)}`;
   }

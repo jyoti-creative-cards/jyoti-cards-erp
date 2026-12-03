@@ -268,7 +268,12 @@ const Reports = (() => {
     chip = chipId;
     hubSearch = "";
     if (kind) ledgerKind = kind;
-    if (chipId === "expense-cat" || kind === "expenses") applyDatePreset("all", false);
+    if (chipId === "expense-cat" || kind === "expenses") {
+      expenseHead = "";
+      expenseCat = "";
+      expenseSource = "";
+      applyDatePreset("all", false);
+    }
     else if (modeId === "today" || chipId === "sticker-prints") applyDatePreset("today", false);
     else if (kind === "city") applyDatePreset("all", false);
     else if (datePreset === "today") applyDatePreset("month", false);
@@ -1786,11 +1791,6 @@ const Reports = (() => {
 
   function setExpenseHead(v) {
     expenseHead = v || "";
-    if (expenseHead && expenseCat) {
-      const selected = document.querySelector(`#rep-exp-cat option[value="${CSS.escape(expenseCat)}"]`);
-      const selectedHead = selected?.getAttribute("data-head-id") || "";
-      if (selectedHead && selectedHead !== expenseHead) expenseCat = "";
-    }
     loadChip();
   }
 

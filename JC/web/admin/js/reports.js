@@ -1822,19 +1822,28 @@ const Reports = (() => {
     if (expenseHead && !headOpts.some(o => o.value === String(expenseHead))) {
       headOpts.push({ value: String(expenseHead), label: `#${expenseHead}` });
     }
+    const subById = new Map();
+    (heads || []).forEach(h => {
+      (h.subheads || []).forEach(s => {
+        subById.set(String(s.id), { name: s.name, headId: String(h.id) });
+      });
+    });
     const catOpts = [];
     (heads || []).forEach(h => {
       if (expenseHead && String(h.id) !== String(expenseHead)) return;
       (h.subheads || []).forEach(s => {
         catOpts.push({
           value: String(s.id),
-          label: expenseHead ? s.name : `${s.name} — ${h.name}`,
+          label: s.name,
           headId: String(h.id),
         });
       });
     });
     if (expenseCat && !catOpts.some(o => o.value === String(expenseCat))) {
-      catOpts.push({ value: String(expenseCat), label: `#${expenseCat}`, headId: String(expenseHead || "") });
+      const sub = subById.get(String(expenseCat));
+      if (sub) {
+        catOpts.push({ value: String(expenseCat), label: sub.name, headId: sub.headId });
+      }
     }
     const srcOpts = (sources || []).map(s => ({ value: String(s.id), label: s.name }));
     if (expenseSource && !srcOpts.some(o => o.value === expenseSource)) srcOpts.push({ value: expenseSource, label: `#${expenseSource}` });

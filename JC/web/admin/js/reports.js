@@ -19,6 +19,7 @@ const Reports = (() => {
   let datePreset = "month"; // today | week | month | all | custom
   let lowThreshold = 10;
   let hubSearch = "";
+  let expenseHead = "";
   let expenseCat = "";
   let expenseSource = "";
   let ledgerDetail = null;
@@ -143,9 +144,27 @@ const Reports = (() => {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
   }
 
+  function isExpenseListReport(nextChip = chip, nextLedgerKind = ledgerKind) {
+    return nextChip === "expense-cat" || (nextChip === "ledgers" && nextLedgerKind === "expenses");
+  }
+
+  function shiftIsoDateUtc(iso, days) {
+    const [year, month, day] = String(iso || "").split("-").map(Number);
+    if (!year || !month || !day) return iso;
+    const date = new Date(Date.UTC(year, month - 1, day));
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+  }
+
   function applyDatePreset(preset, reload = true) {
     datePreset = preset;
-    if (preset === "today") { fromDate = today(); toDate = today(); }
+    if (isExpenseListReport()) {
+      const indiaToday = today();
+      if (preset === "today") { fromDate = indiaToday; toDate = indiaToday; }
+      else if (preset === "week") { fromDate = shiftIsoDateUtc(indiaToday, -6); toDate = indiaToday; }
+      else if (preset === "month") { fromDate = `${indiaToday.slice(0, 7)}-01`; toDate = indiaToday; }
+      else if (preset === "all") { fromDate = ""; toDate = ""; }
+    } else if (preset === "today") { fromDate = today(); toDate = today(); }
     else if (preset === "week") { fromDate = shiftDate(today(), -6); toDate = today(); }
     else if (preset === "month") { fromDate = monthStart(); toDate = today(); }
     else if (preset === "all") { fromDate = ""; toDate = ""; }
@@ -249,7 +268,8 @@ const Reports = (() => {
     chip = chipId;
     hubSearch = "";
     if (kind) ledgerKind = kind;
-    if (modeId === "today" || chipId === "sticker-prints") applyDatePreset("today", false);
+    if (chipId === "expense-cat" || kind === "expenses") applyDatePreset("all", false);
+    else if (modeId === "today" || chipId === "sticker-prints") applyDatePreset("today", false);
     else if (kind === "city") applyDatePreset("all", false);
     else if (datePreset === "today") applyDatePreset("month", false);
     renderChrome();
@@ -442,9 +462,8 @@ const Reports = (() => {
     if (!el) return;
     // Low stock is a point-in-time on-hand-vs-threshold snapshot (GET /reports/
     // stock/low takes no date param at all) and can't be date-ranged; customers/
-    // vendors/expenses ledger *lists* are lifetime aggregates with no date filter
-    // either (only the expenses per-category *detail* screen honors a range) — all
-    // four used to render a fully interactive date-preset/From-To picker that
+    // and vendors ledger *lists* are lifetime aggregates with no date filter
+    // either - they used to render a fully interactive date-preset/From-To picker that
     // silently did nothing when touched.
     if (chip === "day-bills") {
       const day = fromDate || today();
@@ -456,7 +475,7 @@ const Reports = (() => {
       return;
     }
     const noDates = chip === "valuation" || chip === "ageing" || chip === "low" || chip === "markings"
-      || (chip === "ledgers" && ["products", "staff", "routes", "freight", "customers", "vendors", "expenses"].includes(ledgerKind));
+      || (chip === "ledgers" && ["products", "staff", "routes", "freight", "customers", "vendors"].includes(ledgerKind));
     if (noDates) {
       el.innerHTML = `<div class="rep-filters">
         ${chip === "low" ? `<label class="label">Threshold<input type="number" class="input" id="rep-threshold" min="0" value="${lowThreshold}" onchange="Reports.onThresholdChange()" style="min-width:90px" /></label>` : ""}
@@ -492,7 +511,7 @@ const Reports = (() => {
       ? `<button type="button" class="btn btn-secondary btn-sm" onclick="Reports.downloadPaymentsPdf()">PDF</button>`
       : (chip === "ledgers" && ledgerKind === "city")
       ? `<button type="button" class="btn btn-secondary btn-sm" onclick="Reports.downloadCityPdf()">PDF</button>`
-      : (chip === "expense-cat")
+      : ((chip === "expense-cat") || (chip === "ledgers" && ledgerKind === "expenses"))
       ? `<button type="button" class="btn btn-secondary btn-sm" onclick="Reports.downloadExpensePdf()">PDF</button>`
       : "";
     return `<div class="rep-presets" style="margin-left:auto;">
@@ -1758,7 +1777,21 @@ const Reports = (() => {
   }
 
   function expenseLinesQs() {
-    return rangeQs({ category: expenseCat, payment_mode_id: expenseSource });
+    return rangeQs({
+      head_id: expenseHead,
+      subhead_id: expenseCat,
+      payment_mode_id: expenseSource,
+    });
+  }
+
+  function setExpenseHead(v) {
+    expenseHead = v || "";
+    if (expenseHead && expenseCat) {
+      const selected = document.querySelector(`#rep-exp-cat option[value="${CSS.escape(expenseCat)}"]`);
+      const selectedHead = selected?.getAttribute("data-head-id") || "";
+      if (selectedHead && selectedHead !== expenseHead) expenseCat = "";
+    }
+    loadChip();
   }
 
   function setExpenseCat(v) {
@@ -1778,21 +1811,38 @@ const Reports = (() => {
   }
 
   async function renderExpenseCat(body) {
-    const [data, heads, sources] = await Promise.all([
-      ctx.api(`/reports/expense-lines${expenseLinesQs()}`, {}, 0),
+    const [linesResult, heads, sources] = await Promise.all([
+      ctx.api(`/reports/expense-lines${expenseLinesQs()}`, {}, 0)
+        .then(data => ({ ok: true, data }))
+        .catch(error => ({ ok: false, error })),
       ctx.api("/expenses/heads", {}, 0).catch(() => []),
       ctx.api("/payment-modes?active_only=true", {}, 0).catch(() => []),
     ]);
+    const headOpts = (heads || []).map(h => ({ value: String(h.id), label: h.name }));
+    if (expenseHead && !headOpts.some(o => o.value === String(expenseHead))) {
+      headOpts.push({ value: String(expenseHead), label: `#${expenseHead}` });
+    }
     const catOpts = [];
-    (heads || []).forEach(h => (h.subheads || []).forEach(s => {
-      catOpts.push({ value: s.category, label: `${s.name} — ${h.name}` });
-    }));
-    if (expenseCat && !catOpts.some(o => o.value === expenseCat)) catOpts.push({ value: expenseCat, label: expenseCat });
-    const catLabel = new Map(catOpts.map(o => [String(o.value || "").toLowerCase(), o.label]));
+    (heads || []).forEach(h => {
+      if (expenseHead && String(h.id) !== String(expenseHead)) return;
+      (h.subheads || []).forEach(s => {
+        catOpts.push({
+          value: String(s.id),
+          label: expenseHead ? s.name : `${s.name} — ${h.name}`,
+          headId: String(h.id),
+        });
+      });
+    });
+    if (expenseCat && !catOpts.some(o => o.value === String(expenseCat))) {
+      catOpts.push({ value: String(expenseCat), label: `#${expenseCat}`, headId: String(expenseHead || "") });
+    }
     const srcOpts = (sources || []).map(s => ({ value: String(s.id), label: s.name }));
     if (expenseSource && !srcOpts.some(o => o.value === expenseSource)) srcOpts.push({ value: expenseSource, label: `#${expenseSource}` });
-    const optHtml = (opts, cur) => opts.map(o => `<option value="${ctx.esc(o.value)}"${String(cur) === String(o.value) ? " selected" : ""}>${ctx.esc(o.label)}</option>`).join("");
+    const optHtml = (opts, cur) => opts.map(o => `<option value="${ctx.esc(o.value)}"${o.headId ? ` data-head-id="${ctx.esc(o.headId)}"` : ""}${String(cur) === String(o.value) ? " selected" : ""}>${ctx.esc(o.label)}</option>`).join("");
     const filters = `<div class="rep-filters" style="margin-bottom:12px;">
+      <label class="label">Main category<select class="input" id="rep-exp-head" onchange="Reports.setExpenseHead(this.value)">
+        <option value="">All</option>${optHtml(headOpts, expenseHead)}
+      </select></label>
       <label class="label">Subcategory<select class="input" id="rep-exp-cat" onchange="Reports.setExpenseCat(this.value)">
         <option value="">All</option>${optHtml(catOpts, expenseCat)}
       </select></label>
@@ -1800,23 +1850,31 @@ const Reports = (() => {
         <option value="">All</option>${optHtml(srcOpts, expenseSource)}
       </select></label>
     </div>`;
-    const items = data.items || [];
-    const total = data.total;
-    body.innerHTML = filters + (items.length ? `<div class="card table-wrap"><table class="data"><thead><tr>
-      <th>Date</th><th>Subcategory</th><th>Paid from</th><th>Name</th><th>Note</th><th>Amount</th>
+    if (!linesResult.ok) {
+      body.innerHTML = filters + OrdersUI.emptyState({ title: "The report could not be loaded" });
+      return;
+    }
+    const items = linesResult.data?.items || [];
+    const total = linesResult.data?.total;
+    if (!items.length) {
+      body.innerHTML = filters + OrdersUI.emptyState({ title: "There are no expenses" });
+      return;
+    }
+    body.innerHTML = filters + `<div class="card table-wrap"><table class="data"><thead><tr>
+      <th>Date</th><th>Main category</th><th>Subcategory</th><th>Paid from</th><th>Note</th><th>Amount</th>
     </tr></thead><tbody>
       ${items.map(it => `<tr>
         <td>${ctx.esc(it.date || "—")}</td>
-        <td>${ctx.esc(catLabel.get(String(it.category || "").toLowerCase()) || it.category || "—")}</td>
-        <td>${ctx.esc(it.source_name || "—")}</td>
-        <td>${ctx.esc(it.description || "—")}</td>
-        <td>${ctx.esc((it.reference || "").trim() || "—")}</td>
+        <td>${ctx.esc(it.main_category || "—")}</td>
+        <td>${ctx.esc(it.subcategory || "—")}</td>
+        <td>${ctx.esc(it.paid_from || "—")}</td>
+        <td>${ctx.esc((it.note || "").trim() || "-")}</td>
         <td>${fmtPrice(it.amount)}</td>
       </tr>`).join("")}
     </tbody><tfoot><tr>
       <td colspan="5"><strong>Total</strong></td>
       <td><strong>${fmtPrice(total)}</strong></td>
-    </tr></tfoot></table></div>` : empty("No expenses", "Add expenses in Finance, or widen dates."));
+    </tr></tfoot></table></div>`;
   }
 
   async function renderPnl(body) {
@@ -1967,6 +2025,10 @@ const Reports = (() => {
       </div>`;
       return;
     }
+    if (ledgerKind === "expenses") {
+      await renderExpenseCat(body);
+      return;
+    }
     const data = await ctx.api(`/reports/ledgers/${ledgerKind}`, {}, 0);
     let items = data.items || [];
 
@@ -1986,51 +2048,6 @@ const Reports = (() => {
           </tr>`;
         }).join("")}
       </tbody></table></div>` : empty("No staff activity", "Staff actions show up as they use the app.");
-      return;
-    }
-
-    if (ledgerKind === "expenses") {
-      let heads = [];
-      try { heads = await ctx.api("/expenses/heads", {}, 0) || []; } catch (err) { heads = []; }
-      const covered = new Set();
-      heads.forEach(h => {
-        covered.add((h.name || "").toLowerCase());
-        (h.subheads || []).forEach(s => covered.add((s.category || "").toLowerCase()));
-      });
-      const shownHeads = heads.filter(h => matchSearch(h.name) || (h.subheads || []).some(s => matchSearch(h.name, s.name)));
-      const earlier = items.filter(it => !covered.has(String(it.category || it.label || "").toLowerCase()) && matchSearch(it.label, it.category));
-      const headRows = shownHeads.map(h => `
-        <tr class="clickable" onclick="Reports.openExpenseLedger('${ctx.esc(h.name)}')">
-          <td><strong>${ctx.esc(h.name)}</strong></td>
-          <td>All</td>
-          <td>${h.count || 0}</td>
-          <td>${fmtPrice(h.total)}</td>
-          <td><button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); Reports.addExpenseSubhead(${h.id})">Sub-head</button></td>
-        </tr>
-        ${(h.subheads || []).filter(s => matchSearch(h.name, s.name)).map(s => `
-          <tr class="clickable" onclick="Reports.openExpenseLedger('${ctx.esc(s.category)}')">
-            <td></td>
-            <td>${ctx.esc(s.name)}</td>
-            <td>${s.count || 0}</td>
-            <td>${fmtPrice(s.total)}</td>
-            <td><button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); Reports.renameExpenseSubhead(${h.id}, ${s.id}, '${encodeURIComponent(s.name || "")}')">Edit</button></td>
-          </tr>`).join("")}`).join("");
-      const oldRows = earlier.map(it => `<tr class="clickable" onclick="Reports.openExpenseLedger('${ctx.esc(it.category || it.label)}')">
-          <td><strong>${ctx.esc(it.label)}</strong></td>
-          <td>—</td>
-          <td>${it.count || 0}</td>
-          <td>${fmtPrice(it.outstanding)}</td>
-          <td></td>
-        </tr>`).join("");
-      body.innerHTML = `<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="Reports.addExpenseHead()">New head</button>
-        </div>
-        <div class="card" style="padding:12px;margin-bottom:12px;">
-          <strong>Paid from</strong>
-          <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">These are the payment accounts. Add or rename them in Setup → Payment Modes.</p>
-        </div>` + ((headRows || oldRows) ? `<div class="card table-wrap"><table class="data"><thead><tr>
-        <th>Head</th><th>Sub-head</th><th>Count</th><th>Total</th><th></th>
-      </tr></thead><tbody>${headRows}${oldRows}</tbody></table></div>` : empty("No expense heads", "Create a head, then a sub-head, then enter the expense in Finance."));
       return;
     }
 

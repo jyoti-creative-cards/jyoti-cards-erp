@@ -443,11 +443,22 @@ def render_expense_lines_pdf(
     to_date: Optional[date] = None,
     category: str = "",
     source_id: Optional[int] = None,
+    head_id: Optional[int] = None,
+    subhead_id: Optional[int] = None,
     payment_mode_id: Optional[int] = None,
 ) -> bytes:
-    from app.services.reports.extended import expense_lines
+    from app.services.reports.expense_lines import expense_line_report
 
-    data = expense_lines(db, from_date, to_date, category, source_id, payment_mode_id)
+    data = expense_line_report(
+        db,
+        date_from=from_date,
+        date_to=to_date,
+        head_id=head_id,
+        subhead_id=subhead_id,
+        payment_mode_id=payment_mode_id,
+        category=category,
+        source_id=source_id,
+    )
     items = data["items"]
     if from_date and to_date and from_date != to_date:
         title = f"Expenses — {from_date.isoformat()} to {to_date.isoformat()}"
@@ -469,18 +480,18 @@ def render_expense_lines_pdf(
     def _exp_cell(text: str) -> Paragraph:
         return Paragraph(escape(str(text or "")), cell_style)
 
-    rows = [["Date", "Subcategory", "Paid from", "Name", "Note", "Amount"]]
+    rows = [["Date", "Main category", "Subcategory", "Paid from", "Note", "Amount"]]
     for row in items:
         rows.append([
             row["date"],
-            _exp_cell(row["category"]),
-            _exp_cell(row["source_name"]),
-            _exp_cell(row["description"]),
-            _exp_cell(row["reference"] or "-"),
+            _exp_cell(row["main_category"]),
+            _exp_cell(row["subcategory"]),
+            _exp_cell(row["paid_from"]),
+            _exp_cell(row["note"] or "-"),
             _money(row["amount"]),
         ])
     rows.append(["", "", "", "", "Total", _money(data["total"])])
-    table = Table(rows, colWidths=[56, 80, 70, 100, 80, 60], repeatRows=1)
+    table = Table(rows, colWidths=[56, 84, 84, 70, 80, 60], repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e2e8f0")),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),

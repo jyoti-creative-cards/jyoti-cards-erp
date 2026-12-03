@@ -11,6 +11,7 @@ from app.db.session import get_db
 from app.deps import AuthContext, require_admin, require_permission
 from app.services import reports as svc
 from app.services.reports import extended as ext
+from app.services.reports.expense_lines import expense_line_report
 from app.services.ar_ledger import build_ar_ledger, customer_ar_totals, _customer_label
 from app.services.ap_ledger import build_ap_ledger, vendor_ap_totals, _vendor_label
 
@@ -402,11 +403,22 @@ def expense_lines_report(
     to_date: Optional[date] = Query(None),
     category: str = Query(""),
     source_id: Optional[int] = Query(None),
+    head_id: Optional[int] = Query(None),
+    subhead_id: Optional[int] = Query(None),
     payment_mode_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_admin),
 ):
-    return ext.expense_lines(db, from_date, to_date, category, source_id, payment_mode_id)
+    return expense_line_report(
+        db,
+        date_from=from_date,
+        date_to=to_date,
+        head_id=head_id,
+        subhead_id=subhead_id,
+        payment_mode_id=payment_mode_id,
+        category=category,
+        source_id=source_id,
+    )
 
 
 @router.get("/pnl")

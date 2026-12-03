@@ -39,7 +39,10 @@ def test_filters_return_every_match_and_the_pdf_is_that_list():
     assert data["total"] == "40.00"
     pdf = render_expense_lines_pdf(db, date(2026, 1, 1), date(2026, 1, 31), "kitchen / tea", cash.id)
     text = "\n".join((page.extract_text() or "") for page in PdfReader(BytesIO(pdf)).pages)
-    assert "Milk" in text
+    assert "Main category" in text
+    assert "Subcategory" in text
     assert "Sugar" not in text
+    assert "2026-02-01" not in text
     assert "2026-01-15" in text
+    assert "morning" in text
     db.close()

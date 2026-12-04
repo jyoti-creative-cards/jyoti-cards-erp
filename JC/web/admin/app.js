@@ -2883,6 +2883,7 @@ const App = (() => {
   let deskStockTimer = null;
   let deskAsAnshul = false;
   let deskMarking = "";
+  let deskPartyData = null;
 
   function deskMarks(c) {
     return [c?.marker_1, c?.marker_2].filter(Boolean).join(" · ");
@@ -3008,10 +3009,11 @@ const App = (() => {
 
   function deskShow(mode) {
     deskMode = mode;
-    if (mode === "home") {
+    if (mode === "home" || mode === "party") {
       deskCustomer = null;
       deskProduct = null;
       deskLines = [];
+      deskPartyData = null;
     }
     renderOrderDesk();
   }
@@ -3203,6 +3205,41 @@ const App = (() => {
     finally { hideLoading?.(); }
   }
 
+  function deskSeesParty() {
+    const name = String(staffUser?.name || "").trim().toLowerCase();
+    return name === "jeevan" || name === "sudhir";
+  }
+
+  function deskRupee(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return "";
+    const body = Math.abs(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < 0 ? "−" : "") + "₹" + body;
+  }
+
+  function deskPartyRows(data) {
+    const rows = data.entries || [];
+    if (!rows.length) return `<p style="font-size:18px;color:var(--muted);">Nothing on this party's book.</p>`;
+    const head = `<div style="display:grid;grid-template-columns:7.2em 1fr 5.5em 5.5em 6.2em;gap:8px;font-size:14px;font-weight:800;color:#64748b;padding:8px 0;border-bottom:2px solid #e2e8f0;"><span>Date</span><span>Particulars</span><span>Sales</span><span>Receipt</span><span>Balance</span></div>`;
+    const body = rows.map(row => `<div style="display:grid;grid-template-columns:7.2em 1fr 5.5em 5.5em 6.2em;gap:8px;font-size:16px;padding:10px 0;border-bottom:1px solid #e2e8f0;"><span>${esc(row.date || "")}</span><span>${esc(row.particulars || "")}</span><span>${row.sales ? deskRupee(row.sales) : ""}</span><span>${row.receipt ? deskRupee(row.receipt) : ""}</span><span>${deskRupee(row.balance)}</span></div>`).join("");
+    return head + body;
+  }
+
+  async function loadDeskParty(id) {
+    const box = document.getElementById("desk-party-body");
+    if (!box) return;
+    try {
+      const data = await api(`/customer-orders/desk-party/${id}`, {}, 0);
+      if (deskMode !== "party" || Number(deskCustomer?.id) !== Number(id)) return;
+      deskPartyData = data;
+      box.innerHTML = deskPartyRows(data);
+      const due = document.getElementById("desk-party-due");
+      if (due) due.textContent = deskRupee(data.outstanding);
+    } catch (e) {
+      box.innerHTML = `<p style="color:var(--danger);font-size:18px;">${esc(e.message)}</p>`;
+    }
+  }
+
   function renderOrderDesk() {
     const el = document.getElementById("desk-body");
     if (!el) return;
@@ -3212,6 +3249,7 @@ const App = (() => {
         <div class="desk-home">
           <button type="button" class="btn btn-primary desk-big" onclick="App.deskShow('create')">Create order</button>
           <button type="button" class="btn btn-secondary desk-big" onclick="App.deskShow('stock')">View stock</button>
+          ${deskSeesParty() ? `<button type="button" class="btn btn-secondary desk-big" onclick="App.deskShow('party')">Party</button>` : ""}
           ${String(staffUser?.name || "").trim().toLowerCase() === "nc" ? `<button type="button" class="btn btn-primary desk-big" onclick="App.deskShow('dispatch')">Dispatch</button>` : ""}
         </div>`;
       return;
@@ -3227,6 +3265,26 @@ const App = (() => {
         <input id="desk-stock" class="input desk-field" placeholder="Type item number" oninput="App.onDeskStock(this.value)" />
         <div id="desk-stock-hits"></div>`;
       setTimeout(() => document.getElementById("desk-stock")?.focus(), 50);
+      return;
+    }
+    if (deskMode === "party") {
+      if (!deskCustomer) {
+        el.innerHTML = `${back}
+          <label class="label" style="font-size:20px;">Party</label>
+          <input id="desk-party" class="input desk-field" placeholder="Name or number" oninput="App.onDeskCustomer(this.value)" />
+          <div id="desk-customer-hits"></div>`;
+        setTimeout(() => document.getElementById("desk-party")?.focus(), 50);
+        return;
+      }
+      const ready = deskPartyData && Number(deskPartyData.customer_id) === Number(deskCustomer.id);
+      const due = ready ? deskRupee(deskPartyData.outstanding) : "…";
+      const rows = ready ? deskPartyRows(deskPartyData) : `<p style="font-size:18px;color:var(--muted);">Loading…</p>`;
+      el.innerHTML = `${back}
+        <p style="font-size:22px;font-weight:800;margin:0 0 8px;">${esc(deskPartyLine(deskCustomer))}</p>
+        <button type="button" class="btn btn-secondary" style="min-height:52px;font-size:18px;margin-bottom:12px;" onclick="App.deskClearCustomer()">Change party</button>
+        <p style="font-size:28px;font-weight:800;margin:0 0 16px;color:#b91c1c;">Balance <span id="desk-party-due">${due}</span></p>
+        <div id="desk-party-body">${rows}</div>`;
+      if (!ready) loadDeskParty(deskCustomer.id);
       return;
     }
     if (!deskCustomer) {
@@ -3272,6 +3330,7 @@ const App = (() => {
     deskProduct = null;
     deskLines = [];
     deskMarking = "";
+    deskPartyData = null;
     renderOrderDesk();
   }
 

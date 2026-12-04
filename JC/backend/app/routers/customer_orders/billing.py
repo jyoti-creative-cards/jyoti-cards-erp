@@ -744,3 +744,19 @@ def close_batch_bill_lines(
     db.commit()
     return {"ok": True, "closed": closed}
 
+
+@router.get("/desk-party/{customer_id}")
+def desk_party_statement(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("desk.book")),
+):
+    from app.services.desk_party import desk_may_see_party, party_statement
+
+    if not desk_may_see_party(auth.actor_name):
+        raise HTTPException(403, "Not on this screen")
+    body = party_statement(db, customer_id)
+    if body is None:
+        raise HTTPException(404, "party not found")
+    return body
+

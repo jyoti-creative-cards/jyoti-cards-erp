@@ -914,7 +914,11 @@ const Finance = (() => {
         const sub = document.getElementById(`el-sub-${l.id}`);
         const amt = document.getElementById(`el-amt-${l.id}`);
         const note = document.getElementById(`el-note-${l.id}`);
-        if (sub) l.subId = sub.value;
+        if (sub) {
+          const exact = multiExpSubByLabel(sub.value);
+          if (exact) l.subId = String(exact.id);
+          else if (multiExpNorm(sub.value) !== multiExpNorm(multiExpSubLabel(l.subId))) l.subId = "";
+        }
         if (amt) l.amount = amt.value;
         if (note) l.note = note.value;
       });
@@ -1012,9 +1016,22 @@ const Finance = (() => {
     return lines.reduce((t, l) => t + multiExpAmountPaise(l.amount), 0);
   }
 
-  function multiExpSubOptions(selectedId) {
-    return `<option value="">— Subcategory —</option>` + multiExp.subs.map(o =>
-      `<option value="${o.id}"${String(selectedId) === String(o.id) ? " selected" : ""}>${ctx.esc(`${o.name} — ${o.headName}`)}</option>`).join("");
+  let multiExpSuggestAt = 0;
+
+  function multiExpSubByLabel(text) {
+    const q = multiExpNorm(text);
+    if (!q || !multiExp) return null;
+    return multiExp.subs.find(s => multiExpNorm(`${s.name} — ${s.headName}`) === q) || null;
+  }
+
+  function multiExpSubHits(line, typed) {
+    const selected = line?.subId && multiExpNorm(typed) === multiExpNorm(multiExpSubLabel(line.subId));
+    const q = selected ? "" : multiExpNorm(typed);
+    if (!q) return multiExp.subs.slice();
+    return multiExp.subs.filter(s => {
+      const label = multiExpNorm(`${s.name} — ${s.headName}`);
+      return multiExpNorm(s.name).includes(q) || multiExpNorm(s.headName).includes(q) || label.includes(q);
+    });
   }
 
   function multiExpLineHtml(s, l, showLabels) {
@@ -1025,7 +1042,10 @@ const Finance = (() => {
         <div style="display:grid;grid-template-columns:minmax(0,1.5fr) 120px minmax(0,1fr) auto;gap:8px;align-items:end;">
           <div>
             ${label("Subcategory")}
-            <select class="input" id="el-sub-${l.id}" style="width:100%;" onchange="Finance.onExpenseSubChange(${s.id},${l.id})">${multiExpSubOptions(l.subId)}</select>
+            <div style="position:relative;">
+              <input class="input" id="el-sub-${l.id}" style="width:100%;" autocomplete="off" placeholder="Type subcategory" value="${ctx.esc(multiExpSubLabel(l.subId))}" oninput="Finance.onExpenseSubInput(${s.id},${l.id})" onfocus="Finance.onExpenseSubFocus(${s.id},${l.id})" onkeydown="Finance.onExpenseSubKey(event,${s.id},${l.id})" onblur="Finance.onExpenseSubBlur(${l.id})" />
+              <div id="el-sub-list-${l.id}" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--card-bg,#fff);border:1px solid var(--border,#e2e2e2);border-radius:8px;max-height:220px;overflow:auto;box-shadow:0 8px 24px rgba(15,23,42,.12);"></div>
+            </div>
           </div>
           <div>
             ${label("Amount")}
@@ -1069,7 +1089,7 @@ const Finance = (() => {
     paintBookBalance(`es-src-bal-${setId}`, accountBalanceText(document.getElementById(`es-src-${setId}`)?.value || ""));
     if (!s) return;
     s.lines.forEach(l => {
-      paintBookBalance(`el-sub-bal-${l.id}`, subBalanceText(document.getElementById(`el-sub-${l.id}`)?.value || l.subId || ""));
+      paintBookBalance(`el-sub-bal-${l.id}`, subBalanceText(l.subId || ""));
     });
   }
 
@@ -1338,9 +1358,103 @@ const Finance = (() => {
     renderMultiExpForm();
   }
 
-  function onExpenseSubChange(setId, lineId) {
+  function multiExpLine(setId, lineId) {
+    const s = multiExp?.sets.find(x => x.id === Number(setId));
+    const line = s?.lines.find(l => l.id === Number(lineId));
+    return line ? { set: s, line } : null;
+  }
+
+  function hideExpenseSubList(lineId) {
+    const box = document.getElementById(`el-sub-list-${lineId}`);
+    if (box) {
+      box.style.display = "none";
+      box.innerHTML = "";
+    }
+  }
+
+  function paintExpenseSubList(setId, lineId) {
+    const found = multiExpLine(setId, lineId);
+    const input = document.getElementById(`el-sub-${lineId}`);
+    const box = document.getElementById(`el-sub-list-${lineId}`);
+    if (!found || !input || !box || !multiExp) return;
+    const hits = multiExpSubHits(found.line, input.value);
+    if (multiExpSuggestAt >= hits.length) multiExpSuggestAt = hits.length ? hits.length - 1 : 0;
+    if (!hits.length) {
+      box.innerHTML = `<div style="padding:8px 10px;color:var(--muted);font-size:13px;">No match</div>`;
+    } else {
+      box.innerHTML = hits.map((sub, i) => {
+        const on = i === multiExpSuggestAt;
+        return `<button type="button" data-sub-hit="${i}" style="display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:${on ? "#eff6ff" : "transparent"};font:inherit;cursor:pointer;" onmousedown="event.preventDefault();Finance.pickExpenseSub(${setId},${lineId},${Number(sub.id)})">${ctx.esc(`${sub.name} — ${sub.headName}`)}</button>`;
+      }).join("");
+    }
+    box.style.display = "block";
+    box.querySelector(`[data-sub-hit="${multiExpSuggestAt}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  function onExpenseSubInput(setId, lineId) {
+    const found = multiExpLine(setId, lineId);
+    const input = document.getElementById(`el-sub-${lineId}`);
+    if (!found || !input || multiExp.stage !== "form") return;
+    const exact = multiExpSubByLabel(input.value);
+    found.line.subId = exact ? String(exact.id) : "";
+    multiExpSuggestAt = 0;
+    paintExpenseSubList(setId, lineId);
+    paintExpenseSetBalance(setId);
+  }
+
+  function onExpenseSubFocus(setId, lineId) {
     if (!multiExp || multiExp.stage !== "form") return;
-    multiExpSyncForm();
+    const found = multiExpLine(setId, lineId);
+    const input = document.getElementById(`el-sub-${lineId}`);
+    const hits = found && input ? multiExpSubHits(found.line, input.value) : [];
+    const at = hits.findIndex(s => String(s.id) === String(found?.line.subId));
+    multiExpSuggestAt = at >= 0 ? at : 0;
+    paintExpenseSubList(setId, lineId);
+    input?.select();
+  }
+
+  function onExpenseSubBlur(lineId) {
+    setTimeout(() => hideExpenseSubList(lineId), 0);
+  }
+
+  function onExpenseSubKey(event, setId, lineId) {
+    const found = multiExpLine(setId, lineId);
+    const input = document.getElementById(`el-sub-${lineId}`);
+    if (!found || !input || multiExp.stage !== "form") return;
+    const hits = multiExpSubHits(found.line, input.value);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!hits.length) return;
+      multiExpSuggestAt = Math.min(multiExpSuggestAt + 1, hits.length - 1);
+      paintExpenseSubList(setId, lineId);
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!hits.length) return;
+      multiExpSuggestAt = Math.max(multiExpSuggestAt - 1, 0);
+      paintExpenseSubList(setId, lineId);
+      return;
+    }
+    if (event.key === "Escape") {
+      hideExpenseSubList(lineId);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!hits.length) return;
+      const idx = multiExpSuggestAt >= 0 && multiExpSuggestAt < hits.length ? multiExpSuggestAt : 0;
+      pickExpenseSub(setId, lineId, hits[idx].id);
+    }
+  }
+
+  function pickExpenseSub(setId, lineId, subId) {
+    const found = multiExpLine(setId, lineId);
+    if (!found || multiExp.stage !== "form") return;
+    found.line.subId = String(subId);
+    const input = document.getElementById(`el-sub-${lineId}`);
+    if (input) input.value = multiExpSubLabel(subId);
+    hideExpenseSubList(lineId);
     paintExpenseSetBalance(setId);
     document.getElementById(`el-amt-${lineId}`)?.focus();
   }
@@ -5025,7 +5139,7 @@ const Finance = (() => {
 
 // @slice 07-public
   return {
-    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubChange, openAddSubcategory, openCreateHead, saveNewHead, saveNewSubcategory, pickHeadName, pickSubName, paintHeadMatches, paintSubMatches, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintPaidFromBalance, filterPaidFrom, paintSingleExpenseBalance, loadNeedsAction,
+    init, showHub, showQuickEntry, openQuickEntry, showArApHub, quickVendorPayment, onVendorPaySearch, pickVendorPay, clearVendorPay, reviewVendorPay, backVendorPay, submitVendorPay, quickCustomerPayment, closeQuickPay, submitQuickPay, quickAddExpense, quickMultipleExpenses, reviewMultipleExpenses, backMultipleExpenses, confirmMultipleExpenses, addExpenseSet, removeExpenseSet, addExpenseLine, removeExpenseLine, enterExpenseLine, onExpenseSubInput, onExpenseSubFocus, onExpenseSubKey, onExpenseSubBlur, pickExpenseSub, openAddSubcategory, openCreateHead, saveNewHead, saveNewSubcategory, pickHeadName, pickSubName, paintHeadMatches, paintSubMatches, paintExpenseSetBalance, paintExpenseSetTotal, paintPickedBalance, paintPaidFromBalance, filterPaidFrom, paintSingleExpenseBalance, loadNeedsAction,
     setHubMode, setChip, setHubSearch, setBrowseSection, setShowSettled, setReportTab,
     showAp, showAr, showExpenses, showRevenue, showCost, showPnl, showFreight,
     showRouteCollections, openRouteCollection, openRouteCustomer, backRouteCustomers, printRouteCollection,

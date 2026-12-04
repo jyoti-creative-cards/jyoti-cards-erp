@@ -861,7 +861,7 @@ const Finance = (() => {
     openExpenseForm();
   }
 
-  /* —— Multiple expenses (sets: date, paid-from, subcategory, lines; check, then one batch post) —— */
+  /* —— Multiple expenses (one date, one paid-from, a subcategory on each row) —— */
   let multiExp = null;
   let multiExpSeq = 0;
   let multiExpSubOverlay = null;
@@ -877,11 +877,11 @@ const Finance = (() => {
   }
 
   function multiExpNewLine() {
-    return { id: ++multiExpSeq, amount: "", note: "" };
+    return { id: ++multiExpSeq, subId: "", amount: "", note: "" };
   }
 
   function multiExpNewSet() {
-    return { id: ++multiExpSeq, sourceId: "", subId: "", lines: [] };
+    return { id: ++multiExpSeq, sourceId: "", lines: [multiExpNewLine()] };
   }
 
   function multiExpHost() {
@@ -894,10 +894,13 @@ const Finance = (() => {
     return String(l.amount || "").trim() !== "";
   }
 
+  function multiExpLineTouched(l) {
+    return !!l.subId || String(l.amount || "").trim() !== "" || String(l.note || "").trim() !== "";
+  }
+
   function multiExpSetUntouched(s) {
     if (s.sourceId) return false;
-    if (s.subId) return false;
-    return s.lines.every(l => !String(l.amount || "").trim());
+    return s.lines.every(l => !multiExpLineTouched(l));
   }
 
   function multiExpSyncForm() {
@@ -906,12 +909,12 @@ const Finance = (() => {
     if (date) multiExp.date = date.value || "";
     multiExp.sets.forEach(s => {
       const src = document.getElementById(`es-src-${s.id}`);
-      const sub = document.getElementById(`es-sub-${s.id}`);
       if (src) s.sourceId = src.value;
-      if (sub) s.subId = sub.value;
       s.lines.forEach(l => {
+        const sub = document.getElementById(`el-sub-${l.id}`);
         const amt = document.getElementById(`el-amt-${l.id}`);
         const note = document.getElementById(`el-note-${l.id}`);
+        if (sub) l.subId = sub.value;
         if (amt) l.amount = amt.value;
         if (note) l.note = note.value;
       });
@@ -958,11 +961,8 @@ const Finance = (() => {
     return multiExp.subs.find(s => String(s.headId) === String(headId) && multiExpNorm(s.name) === q) || null;
   }
 
-  function multiExpEnsureLine(s) {
-    if (!s.subId || s.lines.length) return null;
-    const line = multiExpNewLine();
-    s.lines.push(line);
-    return line;
+  function multiExpTargetLine(s) {
+    return s.lines.find(l => !l.subId) || s.lines[s.lines.length - 1] || null;
   }
 
   function closeCreateHead() {
@@ -1003,8 +1003,7 @@ const Finance = (() => {
     return Number.isFinite(n) ? Math.round(n * 100) : 0;
   }
 
-  function multiExpLinePaiseForTotal(s, l) {
-    if (!s.subId) return 0;
+  function multiExpLinePaiseForTotal(l) {
     const amt = document.getElementById(`el-amt-${l.id}`);
     return multiExpAmountPaise(amt ? amt.value : l.amount);
   }
@@ -1013,43 +1012,46 @@ const Finance = (() => {
     return lines.reduce((t, l) => t + multiExpAmountPaise(l.amount), 0);
   }
 
-  function multiExpLineHtml(s, l) {
+  function multiExpSubOptions(selectedId) {
+    return `<option value="">— Subcategory —</option>` + multiExp.subs.map(o =>
+      `<option value="${o.id}"${String(selectedId) === String(o.id) ? " selected" : ""}>${ctx.esc(`${o.name} — ${o.headName}`)}</option>`).join("");
+  }
+
+  function multiExpLineHtml(s, l, showLabels) {
     const enter = `onkeydown="if(event.key==='Enter'){event.preventDefault();Finance.enterExpenseLine(${s.id},${l.id});}"`;
+    const label = (text) => showLabels ? `<label class="label">${text}</label>` : "";
     return `
-      <div style="display:grid;grid-template-columns:minmax(120px,140px) minmax(0,1fr) auto;gap:8px;align-items:end;">
-        <div>
-          <label class="label">Amount</label>
-          <input type="number" step="0.01" min="0" class="input" id="el-amt-${l.id}" value="${ctx.esc(l.amount)}" oninput="Finance.paintExpenseSetTotal(${s.id})" ${enter} />
+      <div>
+        <div style="display:grid;grid-template-columns:minmax(0,1.5fr) 120px minmax(0,1fr) auto;gap:8px;align-items:end;">
+          <div>
+            ${label("Subcategory")}
+            <select class="input" id="el-sub-${l.id}" style="width:100%;" onchange="Finance.onExpenseSubChange(${s.id},${l.id})">${multiExpSubOptions(l.subId)}</select>
+          </div>
+          <div>
+            ${label("Amount")}
+            <input type="number" step="0.01" min="0" class="input" id="el-amt-${l.id}" value="${ctx.esc(l.amount)}" oninput="Finance.paintExpenseSetTotal(${s.id})" ${enter} />
+          </div>
+          <div>
+            ${label("Note")}
+            <input class="input" id="el-note-${l.id}" maxlength="255" placeholder="Optional" value="${ctx.esc(l.note)}" ${enter} />
+          </div>
+          <div style="padding-bottom:1px;"><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseLine(${s.id},${l.id})">Remove</button></div>
         </div>
-        <div>
-          <label class="label">Note</label>
-          <input class="input" id="el-note-${l.id}" maxlength="255" value="${ctx.esc(l.note)}" ${enter} />
-        </div>
-        <div style="padding-bottom:1px;"><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseLine(${s.id},${l.id})">Remove</button></div>
+        <p id="el-sub-bal-${l.id}" style="${BALANCE_RED}display:none;margin:4px 0 0;"></p>
       </div>`;
   }
 
-  function multiExpSetHtml(s, idx) {
+  function multiExpSetHtml(s) {
     const srcOpts = `<option value="">— Paid from —</option>` + multiExp.sources.map(o =>
       `<option value="${o.id}"${String(s.sourceId) === String(o.id) ? " selected" : ""}>${ctx.esc(o.name)}</option>`).join("");
-    const subOpts = `<option value="">— Subcategory —</option>` + multiExp.subs.map(o =>
-      `<option value="${o.id}"${String(s.subId) === String(o.id) ? " selected" : ""}>${ctx.esc(`${o.name} — ${o.headName}`)}</option>`).join("");
     return `
-      <div class="review-block" style="margin-bottom:12px;padding:12px;display:grid;gap:8px;">
-        <div style="font-size:12px;color:var(--muted);">Expense ${idx + 1}</div>
+      <div style="display:grid;gap:8px;margin-bottom:12px;">
         <label class="label">Paid from</label>
         <select class="input" id="es-src-${s.id}" style="width:100%;" onchange="Finance.paintExpenseSetBalance(${s.id})">${srcOpts}</select>
         <p id="es-src-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
-        <label class="label">Subcategory</label>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <select class="input" id="es-sub-${s.id}" style="width:100%;min-width:0;" onchange="Finance.onExpenseSubChange(${s.id});Finance.paintExpenseSetBalance(${s.id})">${subOpts}</select>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.openAddSubcategory(${s.id})">Add subcategory</button>
-        </div>
-        <p id="es-sub-bal-${s.id}" style="${BALANCE_RED}display:none;margin:0;"></p>
-        <p id="es-head-${s.id}" style="margin:0;font-size:12px;color:var(--muted);">${ctx.esc(multiExpHeadName(s.subId))}</p>
-        ${s.subId ? s.lines.map(l => multiExpLineHtml(s, l)).join("") : ""}
+        <div><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.openAddSubcategory(${s.id})">Add subcategory</button></div>
+        ${s.lines.map((l, i) => multiExpLineHtml(s, l, i === 0)).join("")}
         <div style="font-weight:600;" id="es-total-${s.id}"></div>
-        ${multiExp.sets.length > 1 ? `<div><button type="button" class="btn btn-secondary btn-sm" onclick="Finance.removeExpenseSet(${s.id})">Remove expense</button></div>` : ""}
       </div>`;
   }
 
@@ -1057,17 +1059,18 @@ const Finance = (() => {
     if (!multiExp) return;
     const s = multiExp.sets.find(x => x.id === Number(setId));
     if (!s) return;
-    const paise = s.lines.reduce((t, l) => t + multiExpLinePaiseForTotal(s, l), 0);
+    const paise = s.lines.reduce((t, l) => t + multiExpLinePaiseForTotal(l), 0);
     const el = document.getElementById(`es-total-${setId}`);
     if (el) el.textContent = `Total ${fmtPrice(paise / 100)}`;
-    const grand = multiExp.sets.reduce((t, set) => t + set.lines.reduce((setTotal, l) => setTotal + multiExpLinePaiseForTotal(set, l), 0), 0);
-    const grandEl = document.getElementById("es-grand");
-    if (grandEl) grandEl.textContent = `Grand total ${fmtPrice(grand / 100)}`;
   }
 
   function paintExpenseSetBalance(setId) {
+    const s = multiExp?.sets.find(x => x.id === Number(setId));
     paintBookBalance(`es-src-bal-${setId}`, accountBalanceText(document.getElementById(`es-src-${setId}`)?.value || ""));
-    paintBookBalance(`es-sub-bal-${setId}`, subBalanceText(document.getElementById(`es-sub-${setId}`)?.value || ""));
+    if (!s) return;
+    s.lines.forEach(l => {
+      paintBookBalance(`el-sub-bal-${l.id}`, subBalanceText(document.getElementById(`el-sub-${l.id}`)?.value || l.subId || ""));
+    });
   }
 
   function renderMultiExpForm(focusLineId) {
@@ -1079,17 +1082,13 @@ const Finance = (() => {
         <h3 style="margin:0 0 12px;">Multiple expenses</h3>
         <label class="label">Date</label>
         <input type="date" class="input" id="es-date" value="${ctx.esc(multiExp.date || "")}" />
-        ${multiExp.sets.map((s, i) => multiExpSetHtml(s, i)).join("")}
-        <div style="display:flex;gap:8px;margin-top:8px;">
-          <button type="button" class="btn btn-secondary" style="flex:1;" onclick="Finance.addExpenseSet()">Add another expense</button>
-        </div>
-        <div id="es-grand" style="font-weight:700;margin-top:16px;"></div>
+        ${multiExp.sets.map(s => multiExpSetHtml(s)).join("")}
         <div style="display:flex;gap:8px;margin-top:16px;">
-          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.reviewMultipleExpenses()">Save and proceed</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.reviewMultipleExpenses()">Save expense</button>
         </div>
       </div>`;
     multiExp.sets.forEach(s => { paintExpenseSetBalance(s.id); paintExpenseSetTotal(s.id); });
-    if (focusLineId) document.getElementById(`el-amt-${focusLineId}`)?.focus();
+    if (focusLineId) document.getElementById(`el-sub-${focusLineId}`)?.focus();
     else host.scrollIntoView?.({ block: "start" });
   }
 
@@ -1117,11 +1116,13 @@ const Finance = (() => {
     closeCreateHead();
     closeAddSubcategory();
     const s = multiExp.sets.find(x => x.id === Number(setId));
-    if (!s) return;
-    const selectedHeadId = multiExpSub(s.subId)?.headId || "";
+    const line = s && multiExpTargetLine(s);
+    if (!s || !line) return;
+    const selectedHeadId = multiExpSub(line.subId)?.headId || "";
     multiExpSubOverlay = document.createElement("div");
     multiExpSubOverlay.style.cssText = "position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:3000;";
     multiExpSubOverlay.dataset.setId = String(setId);
+    multiExpSubOverlay.dataset.lineId = String(line.id);
     multiExpSubOverlay.innerHTML = `
       <div class="card" style="width:min(100%,560px);padding:20px;display:grid;gap:12px;">
         <h3 style="margin:0;">Add subcategory</h3>
@@ -1216,11 +1217,12 @@ const Finance = (() => {
   function pickSubName(id) {
     if (!multiExpSubOverlay || !multiExp) return;
     const s = multiExp.sets.find(x => x.id === Number(multiExpSubOverlay.dataset.setId));
-    if (!s) return;
-    s.subId = String(id);
-    const line = multiExpEnsureLine(s);
+    const line = s?.lines.find(l => l.id === Number(multiExpSubOverlay.dataset.lineId));
+    if (!line) return;
+    line.subId = String(id);
     closeAddSubcategory();
-    renderMultiExpForm(line?.id);
+    renderMultiExpForm();
+    document.getElementById(`el-amt-${line.id}`)?.focus();
   }
 
   async function saveNewSubcategory() {
@@ -1229,7 +1231,8 @@ const Finance = (() => {
     const err = document.getElementById("exp-new-sub-error");
     if (!multiExpSubOverlay || !head || !input || !err || !multiExp || expNewSubPosting) return;
     const s = multiExp.sets.find(x => x.id === Number(multiExpSubOverlay.dataset.setId));
-    if (!s) return;
+    const line = s?.lines.find(l => l.id === Number(multiExpSubOverlay.dataset.lineId));
+    if (!line) return;
     const headId = String(head.value || "");
     const name = String(input.value || "").trim();
     err.textContent = "";
@@ -1243,10 +1246,10 @@ const Finance = (() => {
     }
     const existing = multiExpExactSub(headId, name);
     if (existing) {
-      s.subId = String(existing.id);
-      const line = multiExpEnsureLine(s);
+      line.subId = String(existing.id);
       closeAddSubcategory();
-      renderMultiExpForm(line?.id);
+      renderMultiExpForm();
+      document.getElementById(`el-amt-${line.id}`)?.focus();
       return;
     }
     expNewSubPosting = true;
@@ -1255,10 +1258,10 @@ const Finance = (() => {
       await multiExpReloadHeads();
       const sub = multiExp.subs.find(x => String(x.id) === String(created?.id)) || multiExpExactSub(headId, name);
       if (!sub) throw new Error("Subcategory was not saved");
-      s.subId = String(sub.id);
-      const line = multiExpEnsureLine(s);
+      line.subId = String(sub.id);
       closeAddSubcategory();
-      renderMultiExpForm(line?.id);
+      renderMultiExpForm();
+      document.getElementById(`el-amt-${line.id}`)?.focus();
     } catch (e) {
       err.textContent = e.message || "Couldn't save subcategory";
     } finally {
@@ -1309,20 +1312,11 @@ const Finance = (() => {
   }
 
   function addExpenseSet() {
-    if (!multiExp || multiExp.stage !== "form") return;
-    multiExpSyncForm();
-    const set = multiExpNewSet();
-    multiExp.sets.push(set);
-    renderMultiExpForm();
+    const s = multiExp?.sets[0];
+    if (s) addExpenseLine(s.id);
   }
 
-  function removeExpenseSet(setId) {
-    if (!multiExp || multiExp.stage !== "form") return;
-    multiExpSyncForm();
-    multiExp.sets = multiExp.sets.filter(s => s.id !== Number(setId));
-    if (!multiExp.sets.length) multiExp.sets = [multiExpNewSet()];
-    renderMultiExpForm();
-  }
+  function removeExpenseSet() {}
 
   function addExpenseLine(setId) {
     if (!multiExp || multiExp.stage !== "form") return;
@@ -1340,22 +1334,15 @@ const Finance = (() => {
     const s = multiExp.sets.find(x => x.id === Number(setId));
     if (!s) return;
     s.lines = s.lines.filter(l => l.id !== Number(lineId));
-    if (!s.lines.length && s.subId) s.lines = [multiExpNewLine()];
+    if (!s.lines.length) s.lines = [multiExpNewLine()];
     renderMultiExpForm();
   }
 
-  function onExpenseSubChange(setId) {
+  function onExpenseSubChange(setId, lineId) {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExpSyncForm();
-    const s = multiExp.sets.find(x => x.id === Number(setId));
-    if (!s) return;
-    if (s.subId && !s.lines.length) {
-      const line = multiExpNewLine();
-      s.lines.push(line);
-      renderMultiExpForm(line.id);
-      return;
-    }
-    renderMultiExpForm();
+    paintExpenseSetBalance(setId);
+    document.getElementById(`el-amt-${lineId}`)?.focus();
   }
 
   function enterExpenseLine(setId, lineId) {
@@ -1366,9 +1353,11 @@ const Finance = (() => {
     const idx = s.lines.findIndex(l => l.id === Number(lineId));
     if (idx < 0) return;
     if (idx < s.lines.length - 1) {
-      document.getElementById(`el-amt-${s.lines[idx + 1].id}`)?.focus();
+      document.getElementById(`el-sub-${s.lines[idx + 1].id}`)?.focus();
       return;
     }
+    const current = s.lines[idx];
+    if (!current.subId && !String(current.amount || "").trim()) return;
     const line = multiExpNewLine();
     s.lines.push(line);
     renderMultiExpForm(line.id);
@@ -1380,27 +1369,26 @@ const Finance = (() => {
     multiExp.stage = "check";
     const reviewSets = multiExp.reviewSets || [];
     const grand = reviewSets.reduce((t, s) => t + multiExpTotalPaise(s.lines), 0) / 100;
+    const paid = reviewSets[0];
     host.innerHTML = `
       <div class="card" style="padding:20px;max-width:640px;">
         <h3 style="margin:0 0 12px;">Check expenses</h3>
         ${ctx.reviewRow("Date", multiExp.date ? fmtDocDate(multiExp.date) : "—")}
-        ${reviewSets.map(s => `
+        ${ctx.reviewRow("Paid from", multiExpSourceName(paid?.sourceId) || "—")}
+        ${paid && accountBalanceText(paid.sourceId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(accountBalanceText(paid.sourceId))}</p>` : ""}
+        ${(paid?.lines || []).map(l => `
           <div class="review-block" style="margin-bottom:12px;">
-            ${ctx.reviewRow("Paid from", multiExpSourceName(s.sourceId) || "—")}
-            ${accountBalanceText(s.sourceId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(accountBalanceText(s.sourceId))}</p>` : ""}
-            ${ctx.reviewRow("Subcategory", multiExpSubName(s.subId) || "—")}
-            ${ctx.reviewRow("Main category", multiExpHeadName(s.subId) || "—")}
-            ${subBalanceText(s.subId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(subBalanceText(s.subId))}</p>` : ""}
-            ${s.lines.map(l => `
-              ${ctx.reviewRow("Amount", String(l.amount || "").trim() ? fmtPrice(Number(String(l.amount).trim())) : "—")}
-              ${ctx.reviewRow("Note", String(l.note || "").trim() || "—")}`).join("")}
-            ${ctx.reviewRow("Total", fmtPrice(multiExpTotalPaise(s.lines) / 100))}
+            ${ctx.reviewRow("Subcategory", multiExpSubName(l.subId) || "—")}
+            ${ctx.reviewRow("Main category", multiExpHeadName(l.subId) || "—")}
+            ${subBalanceText(l.subId) ? `<p style="${BALANCE_RED}margin:0 0 6px;">${ctx.esc(subBalanceText(l.subId))}</p>` : ""}
+            ${ctx.reviewRow("Amount", String(l.amount || "").trim() ? fmtPrice(Number(String(l.amount).trim())) : "—")}
+            ${ctx.reviewRow("Note", String(l.note || "").trim() || "—")}
           </div>`).join("")}
-        ${ctx.reviewRow("Grand total", fmtPrice(grand))}
+        ${ctx.reviewRow("Total", fmtPrice(grand))}
         ${multiExp.error ? `<p style="color:var(--danger);margin:12px 0 0;">${ctx.esc(multiExp.error)}</p>` : ""}
         <div style="display:flex;gap:8px;margin-top:16px;">
           <button type="button" class="btn btn-secondary" style="flex:1;" onclick="Finance.backMultipleExpenses()">Back</button>
-          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.confirmMultipleExpenses()">Confirm</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" onclick="Finance.confirmMultipleExpenses()">Submit</button>
         </div>
       </div>`;
     host.scrollIntoView?.({ block: "start" });
@@ -1410,34 +1398,21 @@ const Finance = (() => {
     if (!multiExp || multiExp.stage !== "form") return;
     multiExpSyncForm();
     if (!multiExp.date) return ctx.toast?.("Pick the date", "error");
-    const remaining = multiExp.sets
-      .filter(s => !multiExpSetUntouched(s))
-      .map(s => ({ ...s, lines: s.lines.filter(multiExpIsKept).map(l => ({ ...l })) }))
-      .filter(s => s.lines.length);
-    if (!remaining.length) return ctx.toast?.("Add at least one expense", "error");
-    const checked = [];
-    let error = "";
-    for (let i = 0; i < remaining.length; i++) {
-      const s = remaining[i];
-      for (const l of s.lines) {
-        const amt = Number(String(l.amount || "").trim());
-        if (!Number.isFinite(amt) || amt <= 0) {
-          return ctx.toast?.(`Expense ${i + 1}: enter an amount`, "error");
-        }
-      }
-      if (!s.subId) {
-        if (!error) error = `Expense ${i + 1}: choose a subcategory`;
-        continue;
-      }
-      if (!s.sourceId) {
-        if (!error) error = `Expense ${i + 1}: choose paid from`;
-        continue;
-      }
-      checked.push(s);
+    const s = multiExp.sets[0];
+    if (!s || multiExpSetUntouched(s)) return ctx.toast?.("Add at least one expense", "error");
+    const lines = s.lines.filter(multiExpLineTouched).map(l => ({ ...l }));
+    if (!lines.length) return ctx.toast?.("Add at least one expense", "error");
+    if (!s.sourceId) return ctx.toast?.("Choose paid from", "error");
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (!l.subId) return ctx.toast?.(`Row ${i + 1}: choose a subcategory`, "error");
+      const amt = Number(String(l.amount || "").trim());
+      if (!Number.isFinite(amt) || amt <= 0) return ctx.toast?.(`Row ${i + 1}: enter an amount`, "error");
     }
-    multiExp.reviewSets = remaining;
+    const checked = [{ sourceId: s.sourceId, lines }];
+    multiExp.reviewSets = checked;
     multiExp.checked = checked;
-    multiExp.error = error;
+    multiExp.error = "";
     renderMultiExpCheck();
   }
 
@@ -1452,21 +1427,24 @@ const Finance = (() => {
     if (!state || state.stage !== "check" || state.posting) return;
     if (state.error) return;
     state.posting = true;
-    const sets = state.checked.map(s => ({
-      expense_date: state.date,
-      payment_mode_id: Number(s.sourceId),
-      subhead_id: Number(s.subId),
-      lines: s.lines.map(l => {
-        const sub = multiExp.subs.find(x => String(x.id) === String(s.subId));
+    const sets = [];
+    state.checked.forEach(s => {
+      s.lines.forEach(l => {
+        const sub = multiExp.subs.find(x => String(x.id) === String(l.subId));
         const line = {
           description: sub ? sub.name : "",
           amount: Number(String(l.amount).trim()),
         };
         const ref = String(l.note || "").trim();
         if (ref) line.reference = ref;
-        return line;
-      }),
-    }));
+        sets.push({
+          expense_date: state.date,
+          payment_mode_id: Number(s.sourceId),
+          subhead_id: Number(l.subId),
+          lines: [line],
+        });
+      });
+    });
     ctx.showLoading?.();
     try {
       await ctx.api("/expenses/batch", {

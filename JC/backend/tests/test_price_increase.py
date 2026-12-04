@@ -1,4 +1,4 @@
-"""From 20 Nov 2026 a customer bill adds 7% of the stock-item total."""
+"""A customer bill no longer adds 7%. That percent is in the product rate."""
 
 from datetime import date
 from decimal import Decimal
@@ -35,7 +35,7 @@ def test_bill_before_the_rule_has_no_increase():
     assert Decimal(totals["rounded_grand_total"]) == Decimal("110")
 
 
-def test_seven_percent_is_only_on_the_item_total():
+def test_seven_percent_is_not_added_to_a_new_bill():
     totals = compute_bill_totals(
         _items(),
         gst_enabled=False,
@@ -46,19 +46,18 @@ def test_seven_percent_is_only_on_the_item_total():
         bill_date=date(2026, 11, 20),
     )
     charges = {row["name"]: Decimal(row["amount"]) for row in totals["additional_charges"]}
-    assert charges["Cover"] == Decimal("5.00")
-    assert charges[NAME] == Decimal("7.00")
-    # 100 items + 7 increase + 10 freight + 5 cover = 122
-    assert Decimal(totals["rounded_grand_total"]) == Decimal("122")
+    assert charges == {"Cover": Decimal("5.00")}
+    # 100 items + 10 freight + 5 cover. No 7% line.
+    assert Decimal(totals["rounded_grand_total"]) == Decimal("115")
 
 
-def test_increase_is_not_added_twice():
+def test_a_saved_increase_on_an_old_bill_stays():
     totals = compute_bill_totals(
         _items(),
         gst_enabled=False,
         gst_rate_percent=Decimal("0"),
         discount_percent=None,
-        additional_charges=[{"name": NAME, "amount": "99.00"}],
+        additional_charges=[{"name": NAME, "amount": "7.00"}],
         bill_date=date(2026, 11, 20),
     )
     names = [row["name"] for row in totals["additional_charges"]]
@@ -87,9 +86,9 @@ def test_printed_bill_shows_the_charge_and_the_note():
         with_labels=False,
     )
     text = "\n".join((page.extract_text() or "") for page in PdfReader(BytesIO(pdf)).pages)
-    assert NAME in text
-    assert "117" in text
-    assert NOTE in text
+    assert NAME not in text
+    assert NOTE not in text
+    assert "110" in text
     old = dict(totals)
     old["additional_charges"] = [{"name": "Increased charges", "amount": "7.00"}]
     old_pdf = render_customer_bill_pdf(
@@ -105,4 +104,5 @@ def test_printed_bill_shows_the_charge_and_the_note():
     )
     old_text = "\n".join((page.extract_text() or "") for page in PdfReader(BytesIO(old_pdf)).pages)
     assert "7% increased charges" in old_text
+    assert NOTE not in old_text
     assert "Increased charges" not in old_text.replace("7% increased charges", "")

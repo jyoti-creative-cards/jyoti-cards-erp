@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-"""7% on the stock-item total of a customer bill, from 20 Nov 2026.
+"""The old 7% bill charge.
 
-The percent is of the item total after discount. Freight, packing, transport,
-add-ons, and other charges are not part of the base. The amount is one extra
-charge on the bill, and the printed bill carries a fixed note.
+From 4 Dec 2026 that percent is inside the product selling rate. A bill does
+not add it again. A charge row already saved on an older bill is left as it
+was, so that bill's total does not change.
 """
 
 from datetime import date
@@ -38,11 +38,6 @@ def without_increase(charges: list | None) -> list:
 
 
 def with_increase(charges: list | None, goods_after_discount: Decimal, bill_date: date | None) -> list:
-    kept = without_increase(charges)
-    if not applies(bill_date):
-        return kept
-    amount = amount_for(goods_after_discount)
-    if amount <= 0:
-        return kept
-    kept.append({"name": NAME, "amount": format(amount, "f")})
-    return kept
+    """Keep charges the caller already has. Do not add 7%."""
+    del goods_after_discount, bill_date
+    return [row for row in (charges or []) if isinstance(row, dict)]

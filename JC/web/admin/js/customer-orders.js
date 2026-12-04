@@ -2815,13 +2815,6 @@ const CustomerOrders = (() => {
   /** Running qty/amount from the line items alone (pre-GST/pre-freight/pre-charges) —
    * kept visible on every wizard step (not just Review) since staff use it to judge
    * additional charges while still on the Transport/Charges steps. */
-  function priceIncrease(goods, day) {
-    if (!day || day < "2026-11-20") return 0;
-    const n = Number(goods) || 0;
-    if (n <= 0) return 0;
-    return Math.round((n * 0.07 + Number.EPSILON) * 100) / 100;
-  }
-
   function wizardLinesTotals() {
     let qty = 0, goods = 0, addons = 0;
     for (const ln of processLines) {
@@ -2847,8 +2840,7 @@ const CustomerOrders = (() => {
     if (String(packagingCharges || "").trim() !== "") extra += Number(packagingCharges) || 0;
     for (const c of additionalCharges || []) extra += Number(c.amount) || 0;
     for (const price of Object.values(pickedCatalogs)) extra += Number(price) || 0;
-    const increase = priceIncrease(goods, billDate || localToday());
-    return { qty, amount: goods + addons + extra + increase, increase };
+    return { qty, amount: goods + addons + extra };
   }
 
   function reviewChargeRows(tot, chargeLabel) {
@@ -2875,12 +2867,9 @@ const CustomerOrders = (() => {
   function renderWizardTotalsBar() {
     const bar = document.getElementById("co-wizard-totals");
     if (!bar) return;
-    const { qty, amount, increase } = wizardLinesTotals();
-    const note = increase > 0
-      ? `<span><span class="wtb-muted">7% increased charges</span>${fmtPrice(increase)}</span><span>7% increase price due to new rule</span>`
-      : "";
+    const { qty, amount } = wizardLinesTotals();
     bar.innerHTML = qty > 0
-      ? `<span><span class="wtb-muted">Total qty</span>${qty}</span><span><span class="wtb-muted">Total amount</span>${fmtPrice(amount)}</span>${note}`
+      ? `<span><span class="wtb-muted">Total qty</span>${qty}</span><span><span class="wtb-muted">Total amount</span>${fmtPrice(amount)}</span>`
       : "";
   }
 

@@ -19,10 +19,11 @@ from app.models.catalog_product import CatalogProduct
 from app.models.city import City
 from app.models.customer import Customer
 from app.models.customer_bill import CustomerBill, CustomerBillLine
+from app.models.customer_order import CustomerOrderLine, CustomerOrderPlacement
 from app.models.stock import StockBalance, StockLedger
 from app.models.our_catalog import OurCatalog, OurCatalogIssue
 from app.models.vendor import Vendor
-from app.services.biz_date import today_ist, to_ist
+from app.services.biz_date import ist_range_bounds_utc, today_ist, to_ist
 from app.services.our_catalogs.core import _real_issue, catalog_name_for_bill_sku
 from app.services.reports.stock_group_summary import _INWARD_TYPES
 
@@ -76,22 +77,24 @@ def stock_report(
     end = today_ist()
     products = _stock_products(db, categories or [], year_group)
     ids = [p.id for p in products]
-    # Bills and the date outward follow the chosen dates. Inward, the all-time
-    # outward, and last received ignore that start date.
+    # Bills, inward, outward (all), and last received ignore the start date.
+    # Outward is booked from that date through today.
     inward = _inward(db, ids, None, None)
-    outward = _outward(db, ids, from_date, end)
-    outward_all = _outward(db, ids, None, None)
+    billed = _outward(db, ids, None, None)
+    billed_period = _outward(db, ids, from_date, end)
+    booked = _confirmed_unbilled(db, ids, None, None)
+    booked_period = _confirmed_unbilled(db, ids, from_date, end)
     on_hand = _on_hand(db, ids)
     last = _last_inward(db, ids, None, None)
     vendors = _vendors(db, {p.vendor_id for p in products if p.vendor_id})
     items = []
     for product in products:
         inn = inward.get(product.id, Decimal("0"))
-        out = outward["qty"].get(product.id, Decimal("0"))
-        out_all = outward_all["qty"].get(product.id, Decimal("0"))
-        bills = outward["qty"].get(product.id, Decimal("0"))
+        out = billed_period["qty"].get(product.id, Decimal("0")) + booked_period.get(product.id, Decimal("0"))
+        out_all = billed["qty"].get(product.id, Decimal("0")) + booked.get(product.id, Decimal("0"))
+        bill_count = billed["bills"].get(product.id, 0)
         close = on_hand.get(product.id, Decimal("0"))
-        if inn == 0 and out == 0 and out_all == 0 and bills == 0 and close == 0:
+        if inn == 0 and out == 0 and out_all == 0 and bill_count == 0 and close == 0:
             continue
         rate = _d(product.buying_price)
         ratio = _q2(close / inn * Decimal("100")) if inn > 0 else None
@@ -104,7 +107,7 @@ def stock_report(
             "category_1": product.category or "",
             "category_2": product.second_category or "",
             "category_3": product.category_3 or "",
-            "bills": _num(bills),
+            "bills": str(bill_count),
             "inward": _num(inn),
             "outward": _num(out),
             "outward_all": _num(out_all),
@@ -369,6 +372,38 @@ def _outward(db: Session, ids: list[int], from_date: Optional[date], to_date: Op
         qty[int(pid)] = qty.get(int(pid), Decimal("0")) + _d(shipped)
         bills.setdefault(int(pid), set()).add(int(bill_id))
     return {"qty": qty, "bills": {pid: len(seen) for pid, seen in bills.items()}}
+
+
+def _confirmed_unbilled(db: Session, ids: list[int], from_date: Optional[date], to_date: Optional[date]) -> dict[int, Decimal]:
+    """Quantity on confirmed orders that has not been billed yet.
+
+    A new order that nobody has confirmed stays out. A piece already on a bill
+    stays on the bill, so it is not added again here.
+    """
+    if not ids:
+        return {}
+    q = (
+        db.query(CustomerOrderLine.catalog_product_id, CustomerOrderLine.quantity, CustomerOrderLine.quantity_billed)
+        .join(CustomerOrderPlacement, CustomerOrderPlacement.id == CustomerOrderLine.placement_id)
+        .filter(
+            CustomerOrderLine.catalog_product_id.in_(ids),
+            CustomerOrderLine.status == "active",
+            CustomerOrderPlacement.deleted_at.is_(None),
+            CustomerOrderPlacement.status == "open",
+        )
+    )
+    if from_date is not None or to_date is not None:
+        start, finish = ist_range_bounds_utc(from_date, to_date)
+        if start is not None:
+            q = q.filter(CustomerOrderPlacement.placed_at >= start)
+        if finish is not None:
+            q = q.filter(CustomerOrderPlacement.placed_at <= finish)
+    out: dict[int, Decimal] = {}
+    for pid, qty, billed in q.all():
+        left = int(qty or 0) - int(billed or 0)
+        if left > 0:
+            out[int(pid)] = out.get(int(pid), Decimal("0")) + Decimal(left)
+    return out
 
 
 def _on_hand(db: Session, ids: list[int]) -> dict[int, Decimal]:

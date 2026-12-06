@@ -125,7 +125,7 @@ const Analytics = (() => {
         ${esc(cat)}
       </label>`).join("") || `<div style="color:var(--muted);">No categories yet.</div>`;
     return `<h2 class="ui-hub-title">Stock management</h2>
-      <p class="ui-hub-sub">Bills and Outward are the quantity billed from the start date through today. Inward is everything received so far. Outward (all) is everything billed so far. Closing stock is in the godown today. % is today's stock divided by all inward.</p>
+      <p class="ui-hub-sub">Bills is how many bills include this item, all time. Inward is everything received so far. Outward is booked from the start date through today, including confirmed orders placed in those dates. Outward (all) is everything booked so far. Closing stock is in the godown today. % is today's stock divided by all inward.</p>
       ${tools("stock")}
       <div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;">
         <label>Start date<br><input type="date" id="an-stock-from" value="${esc(stockPick.from)}" onchange="Analytics.pickStock()"></label>

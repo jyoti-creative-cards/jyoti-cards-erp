@@ -12,6 +12,7 @@ from app.models.catalog_product import CatalogProduct
 from app.models.city import City
 from app.models.customer import Customer
 from app.models.customer_bill import CustomerBill, CustomerBillLine
+from app.models.customer_order import CustomerOrder, CustomerOrderLine, CustomerOrderPlacement
 from app.models.our_catalog import OurCatalog, OurCatalogIssue
 from app.models.stock import StockBalance, StockLedger
 from app.models.vendor import Vendor
@@ -101,6 +102,28 @@ def test_reports_use_today_stock_and_skip_switched_off_parties():
             quantity_shipped=4, unit_price=Decimal("10"), line_total=Decimal("40"),
         ),
     ])
+    booked = CustomerOrder(customer_id=live.id, bucket="open", status="open")
+    db.add(booked)
+    db.flush()
+    confirmed_today = CustomerOrderPlacement(customer_order_id=booked.id, status="open", placed_at=stamp)
+    confirmed_old = CustomerOrderPlacement(customer_order_id=booked.id, status="open", placed_at=old_stamp)
+    not_confirmed = CustomerOrderPlacement(customer_order_id=booked.id, status="received", placed_at=stamp)
+    db.add_all([confirmed_today, confirmed_old, not_confirmed])
+    db.flush()
+    db.add_all([
+        CustomerOrderLine(
+            placement_id=confirmed_today.id, catalog_product_id=low.id, our_product_id="LOW-1",
+            quantity=6, quantity_billed=0, unit_price=Decimal("10"),
+        ),
+        CustomerOrderLine(
+            placement_id=confirmed_old.id, catalog_product_id=low.id, our_product_id="LOW-1",
+            quantity=2, quantity_billed=0, unit_price=Decimal("10"),
+        ),
+        CustomerOrderLine(
+            placement_id=not_confirmed.id, catalog_product_id=low.id, our_product_id="LOW-1",
+            quantity=3, quantity_billed=0, unit_price=Decimal("10"),
+        ),
+    ])
     handed = OurCatalog(name="BP ALBUM 2027", copies_made=1)
     inferred = OurCatalog(name="2027 ALBUM NO. 05", copies_made=1)
     db.add_all([handed, inferred])
@@ -124,10 +147,14 @@ def test_reports_use_today_stock_and_skip_switched_off_parties():
     assert row["category_1"] == "BOX"
     assert row["category_2"] == "RED"
     assert row["category_3"] == "2026"
-    assert row["bills"] == "10"
+    assert row["bills"] == "2"
     assert row["inward"] == "1500"
-    assert row["outward"] == "10"
-    assert row["outward_all"] == "14"
+    assert row["outward"] == "16"
+    assert row["outward_all"] == "22"
+    everything = stock_report(db, categories=["BOX"], year_group="2026")["items"][0]
+    assert everything["bills"] == "2"
+    assert everything["outward"] == "22"
+    assert everything["outward_all"] == "22"
     assert row["closing_stock"] == "150"
     assert row["closing_value"] == "600.00"
     assert row["percent"] == "10.00"

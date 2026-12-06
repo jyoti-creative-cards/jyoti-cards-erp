@@ -32,8 +32,10 @@ def stock_pdf(db: Session, *, from_date: Optional[date], categories: list[str], 
     title = "Stock management"
     note = (
         f"{data['from_date'] or 'Start'} to {data['to_date']}. "
-        "Bills and Outward are the quantity billed in those dates. "
-        "Inward and Outward (all) are everything so far. "
+        "Bills is how many bills include this item, all time. "
+        "Inward is everything received so far. "
+        "Outward is booked from the start date through today, including confirmed orders placed in those dates. "
+        "Outward (all) is everything booked so far, including confirmed orders that are not billed yet. "
         "Closing stock is today's godown quantity, valued at the purchase rate. "
         "% is today's stock divided by all inward."
     )

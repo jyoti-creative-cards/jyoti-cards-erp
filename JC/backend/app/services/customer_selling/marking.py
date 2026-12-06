@@ -49,11 +49,27 @@ def set_order_marking(order: CustomerOrder | None, text: str | None) -> None:
 
 
 def carry_marks(src: CustomerOrder | None, dest: CustomerOrder | None) -> None:
-    """This order's marking replaces the old one. A blank marking clears it."""
+    """A written marking travels onto the next stage. A blank one leaves the old words."""
     if src is None or dest is None or src is dest:
         return
-    dest.marking = clean_mark(src.marking)
-    dest.customer_marking = clean_mark(src.customer_marking)
+    staff = clean_mark(src.marking)
+    cust = clean_mark(src.customer_marking)
+    if staff:
+        dest.marking = staff
+    if cust:
+        dest.customer_marking = cust
+
+
+def live_order_marking(db: Session, customer_id: int) -> str | None:
+    """The marking still on this customer's new or confirmed order."""
+    from app.services.customer_selling.buckets import get_open_customer_order
+
+    for bucket in ("open", "received"):
+        order = get_open_customer_order(db, customer_id, bucket)
+        text = clean_mark(order.marking) if order is not None else None
+        if text:
+            return text
+    return None
 
 
 def resolve_pair(order: CustomerOrder | None, placement_rows: list[tuple[str | None, str | None]]) -> tuple[str | None, str | None]:
@@ -117,9 +133,10 @@ def mark_list(staff: str | None, cust: str | None = None) -> list[str]:
     return [text] if text else []
 
 
-def set_live_marking(db: Session, customer_id: int, *, kind: str, text: str | None) -> None:
+def set_live_marking(db: Session, customer_id: int, *, kind: str, text: str | None, actor: str | None = None) -> None:
     """Write the sentence onto the customer's live order. Empty clears it."""
     value = clean_mark(text)
+    previous = live_order_marking(db, customer_id) if kind == "marking" else None
     orders = (
         db.query(CustomerOrder)
         .filter(
@@ -145,6 +162,30 @@ def set_live_marking(db: Session, customer_id: int, *, kind: str, text: str | No
             order.customer_marking = None
     if kind == "marking":
         paint_tile_marking(db, customer_id, value)
+        _follow_mark_onto_open_bills(db, customer_id, previous, value, actor)
+
+
+def _follow_mark_onto_open_bills(db: Session, customer_id: int, previous: str | None, value: str | None, actor: str | None) -> None:
+    """A bill that still shows this marking keeps the new words until it is dispatched."""
+    from app.models.customer_bill import CustomerBill
+    from app.services.text_events import remember
+
+    bills = (
+        db.query(CustomerBill)
+        .filter(
+            CustomerBill.customer_id == customer_id,
+            CustomerBill.cancelled_at.is_(None),
+            CustomerBill.deleted_at.is_(None),
+            CustomerBill.freight_picked_at.is_(None),
+        )
+        .all()
+    )
+    for bill in bills:
+        current = clean_mark(bill.narration)
+        if current and current != previous:
+            continue
+        bill.narration = value
+        remember(db, kind="bill", subject=str(bill.id), body=value or "", actor=actor)
 
 
 def paint_tile_marking(db: Session, customer_id: int, text: str | None) -> None:

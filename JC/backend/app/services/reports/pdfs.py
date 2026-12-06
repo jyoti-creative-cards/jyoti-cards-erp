@@ -84,7 +84,7 @@ def _statement_sort_id(entry) -> int:
         return 0
 
 
-def _order_statement_entries(entries: list) -> list:
+def _order_statement_entries(entries: list, *, newest_first: bool = False) -> list:
     """Oldest date first, then the order the row was stored.
 
     The running balance is recomputed in that order. A receipt dated the 23rd
@@ -101,6 +101,8 @@ def _order_statement_entries(entries: list) -> list:
         stamped = dict(entry)
         stamped["running_balance"] = format(running, "f")
         out.append(stamped)
+    if newest_first:
+        out.reverse()
     return out
 
 
@@ -137,13 +139,14 @@ def render_ar_statement_pdf(
     from_date: Optional[date] = None,
     to_date: Optional[date] = None,
     include_agent: bool = False,
+    newest_first: bool = False,
 ) -> bytes:
     doc, buf, styles = _doc()
     totals = customer_ar_totals(db, customer_id)
     entries = build_ar_ledger(db, customer_id)
     if not include_agent:
         entries = [e for e in entries if not e.get("on_agent")]
-    entries = _order_statement_entries(entries)
+    entries = _order_statement_entries(entries, newest_first=newest_first)
     start = from_date if from_date is not None else day
     end = to_date if to_date is not None else day
     if start is not None or end is not None:

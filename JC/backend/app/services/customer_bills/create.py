@@ -236,6 +236,13 @@ def process_customer_bill(
     db.flush()
 
     grand = Decimal(str(totals.get("rounded_grand_total") or totals["grand_total"]))
+    from app.services.customer_selling.marking import clean_mark, live_order_marking
+
+    carried_mark = None
+    if not clean_mark(narration):
+        carried_mark = live_order_marking(db, customer_id)
+        if carried_mark:
+            narration = carried_mark
     bill = CustomerBill(
         customer_id=customer_id,
         placement_id=placement.id,
@@ -265,6 +272,10 @@ def process_customer_bill(
     )
     db.add(bill)
     db.flush()
+    if carried_mark:
+        from app.services.text_events import remember
+
+        remember(db, kind="bill", subject=str(bill.id), body=carried_mark, actor=actor_name)
 
     line_totals = {int(ln["catalog_product_id"]): ln for ln in ship_lines}
     billed_qty: dict[int, int] = {}

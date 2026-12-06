@@ -13,6 +13,7 @@ const Finance = (() => {
   let arDetail = null;
   let apTab = "statement";
   let arTab = "statement";
+  let arLedgerNewest = true;
   let arExpandAll = true;
   let arFromDate = "";
   let arToDate = "";
@@ -2583,6 +2584,7 @@ const Finance = (() => {
         arFromDate = "";
         arToDate = "";
         includeAgentEntries = false;
+        arLedgerNewest = true;
       }
       currentCustomer = customerId;
       arTab = opts?.tab === "statement" || opts?.tab === "payments" ? opts.tab : "ledger";
@@ -2644,6 +2646,7 @@ const Finance = (() => {
           <button type="button" class="fin-tab ${arTab === "payments" ? "is-active" : ""}" onclick="Finance.setArTab('payments')">Payments</button>
         </div>
         <button type="button" class="btn btn-secondary btn-sm" onclick="Finance.toggleArDetails()">${arExpandAll ? "Hide details" : "View details"}</button>
+        <button type="button" class="btn btn-sm ${arLedgerNewest ? "btn-secondary" : "btn-primary"}" onclick="Finance.toggleArLedgerOrder()">${arLedgerNewest ? "Oldest first" : "Newest first"}</button>
       </div>`;
     let content = "";
     if (arTab === "statement") content = renderArStatement();
@@ -2691,6 +2694,7 @@ const Finance = (() => {
 
   function ledgerPdfQuery() {
     const parts = [];
+    parts.push("order=" + (arLedgerNewest ? "newest" : "oldest"));
     if (arExpandAll) parts.push("details=1");
     if (arFromDate) parts.push("from_date=" + encodeURIComponent(arFromDate));
     if (arToDate) parts.push("to_date=" + encodeURIComponent(arToDate));
@@ -2720,7 +2724,7 @@ const Finance = (() => {
     if (!currentCustomer || !arDetail) return ctx.toast("Open a party first", "error");
     const typeLabel = { bill: "Bill", credit_note: "Credit Note", opening_balance: "Opening", payment: "Payment", payment_reversal: "Reversal" };
     const rows = [["Date", "Type", "Particulars", "Sales", "Receipt", "Balance"]];
-    for (const e of oldestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange))) {
+    for (const e of arLedgerRows()) {
       const cells = salesReceiptAmounts(e);
       rows.push([
         fmtDocDate(e.display_date || e.value_date || e.created_at),
@@ -2993,8 +2997,18 @@ const Finance = (() => {
     return `<tr><td colspan="${colspan}" style="background:#f8fafc;padding:8px 12px;">${table}</td></tr>`;
   }
 
+  function toggleArLedgerOrder() {
+    arLedgerNewest = !arLedgerNewest;
+    renderArDetail();
+  }
+
+  function arLedgerRows() {
+    const rows = liveMoneyEntries(arDetail.entries).filter(entryInArRange);
+    return arLedgerNewest ? newestFirst(rows) : oldestFirst(rows);
+  }
+
   function arMoneyTable() {
-    const rows = oldestFirst(liveMoneyEntries(arDetail.entries).filter(entryInArRange));
+    const rows = arLedgerRows();
     if (!rows.length) {
       return OrdersUI.emptyState({
         title: arFromDate || arToDate ? "Nothing in these dates" : "No entries yet",
@@ -5148,7 +5162,7 @@ const Finance = (() => {
     openCustomerAr, refreshOpenAr, setArTab, toggleArDetails, openArSettle, closeArSettle, submitArSettle, onArSettleAmount,
     toggleCollectDateLock, onCollectDateInput,
     undoArPayment, undoApPayment, setRealEntriesOnly, setIncludeAgentEntries, viewCustomerBill,
-    shareArStatement, setArFrom, setArTo, printCustomerLedger, downloadCustomerLedger, excelCustomerLedger, shareApStatement,
+    shareArStatement, setArFrom, setArTo, toggleArLedgerOrder, printCustomerLedger, downloadCustomerLedger, excelCustomerLedger, shareApStatement,
     setArOpeningBalance, setApOpeningBalance, saveArOpeningBalance, saveApOpeningBalance,
     openExpenseForm, onExpenseHeadChange, showExpenseHead, addExpenseHead, addExpenseSubhead, renameSelectedSubhead, addExpenseSource, renameExpenseSource, deleteExpenseSource, editExpense, saveExpenseEdit, closeExpenseForm, submitExpense, deleteExpense, onExpenseFilterChange, clearExpenseFilters,
     setJournalKind, setJournalLedger, setJournalMode, setJournalField, setJournalLine, removeJournalLine, searchJournalProduct,

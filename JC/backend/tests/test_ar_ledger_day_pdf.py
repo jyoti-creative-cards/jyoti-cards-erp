@@ -150,3 +150,5 @@ def test_ar_pdf_prints_a_backdated_receipt_before_the_later_sale(db):
     assert text.find("Rs.-40.00") < sale_at
     assert text.find("40.00", receipt_at) < sale_at
     assert "60.00" in text[sale_at:]
+    newest = "".join((page.extract_text() or "") for page in PdfReader(BytesIO(render_ar_statement_pdf(db, cust.id, newest_first=True))).pages)
+    assert newest.find("2026-11-25") < newest.find("2026-11-23")

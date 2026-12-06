@@ -548,6 +548,16 @@ const CustomerOrders = (() => {
     let rows = [];
     try { rows = await ctx.api(`/text-events?kind=${kind}&subject=${encodeURIComponent(subject)}`, {}, 0) || []; }
     catch (e) { rows = []; }
+    if (kind === "bill") {
+      try {
+        const earlier = await ctx.api(`/text-events?kind=order&subject=${encodeURIComponent(String(cid))}`, {}, 0) || [];
+        const seen = new Set(rows.map(r => `${r.created_at}|${r.body}`));
+        earlier.forEach(r => {
+          const key = `${r.created_at}|${r.body}`;
+          if (!seen.has(key)) rows.push(r);
+        });
+      } catch (e) { /* the bill history still shows */ }
+    }
     if (!text) {
       const latest = rows.find(r => String(r.body || "").trim());
       if (latest) text = latest.body;

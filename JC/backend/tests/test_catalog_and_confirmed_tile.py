@@ -72,7 +72,7 @@ def test_card_bills_do_not_count_as_catalogue_copies():
     db.close()
 
 
-def test_confirmed_tile_uses_the_latest_open_placement_only():
+def test_confirmed_tile_keeps_the_order_marking_when_the_latest_note_is_blank():
     db = _db()
     customer = Customer(business_name="C", phone="3", password_hash="x")
     db.add(customer)
@@ -92,5 +92,5 @@ def test_confirmed_tile_uses_the_latest_open_placement_only():
     db.commit()
     creators, marks = _confirmed_tile(db, [customer.id])
     assert creators[customer.id] == ["Raj"]
-    assert marks == {}
+    assert marks[customer.id] == "old carried note"
     db.close()

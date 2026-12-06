@@ -235,12 +235,24 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
         prev_stamp = prev[0] if prev is not None and prev[0] is not None and prev[0].tzinfo else ((prev[0] if prev else None) or datetime.min).replace(tzinfo=timezone.utc)
         if prev is None or stamp >= prev_stamp:
             latest[cid] = (stamp, (name or "").strip(), notes)
+    orders = (
+        db.query(CustomerOrder)
+        .filter(
+            CustomerOrder.customer_id.in_(customer_ids),
+            CustomerOrder.bucket == "open",
+            CustomerOrder.is_open.is_(True),
+        )
+        .all()
+    )
+    saved = {int(order.customer_id): clean_mark(order.marking) for order in orders}
     creators: dict[int, list[str]] = {}
     marks: dict[int, str] = {}
-    for cid, (_placed, name, notes) in latest.items():
+    seen = set(latest) | set(saved)
+    for cid in seen:
+        name = (latest.get(cid) or (None, "", None))[1]
         if name:
             creators[cid] = [name]
-        text = clean_mark(notes)
+        text = saved.get(cid) or clean_mark((latest.get(cid) or (None, "", None))[2])
         if text:
             marks[cid] = text
     return creators, marks

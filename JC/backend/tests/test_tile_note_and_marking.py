@@ -66,6 +66,45 @@ def test_saved_marking_replaces_the_old_one_on_the_confirmed_tile():
     db.close()
 
 
+def test_marking_stays_when_a_new_order_is_confirmed():
+    db = _db()
+    customer, product = _party(db)
+    create_received_placement(
+        db, customer_id=customer.id, customer_name=customer.business_name,
+        lines=[{"catalog_product_id": product.id, "quantity": 2}],
+        customer_notes="Order placed by admin (phone)",
+    )
+    set_live_marking(db, customer.id, kind="marking", text="Hold the bill", actor="Fiza")
+    db.commit()
+    assert confirm_received_order(db, customer.id) is True
+    db.commit()
+    rows = list_customer_orders(bucket="open", day="all", db=db, auth=AUTH)
+    assert rows[0].marking == "Hold the bill"
+    db.close()
+
+
+def test_blank_new_order_does_not_wipe_the_confirmed_marking():
+    db = _db()
+    customer, product = _party(db)
+    create_received_placement(
+        db, customer_id=customer.id, customer_name=customer.business_name,
+        lines=[{"catalog_product_id": product.id, "quantity": 1}],
+    )
+    confirm_received_order(db, customer.id)
+    set_live_marking(db, customer.id, kind="marking", text="Keep this")
+    db.commit()
+    create_received_placement(
+        db, customer_id=customer.id, customer_name=customer.business_name,
+        lines=[{"catalog_product_id": product.id, "quantity": 1}],
+    )
+    db.commit()
+    assert confirm_received_order(db, customer.id) is True
+    db.commit()
+    rows = list_customer_orders(bucket="open", day="all", db=db, auth=AUTH)
+    assert rows[0].marking == "Keep this"
+    db.close()
+
+
 def test_confirming_clears_the_new_note_and_leaves_other_notes():
     db = _db()
     customer, product = _party(db)

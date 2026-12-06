@@ -174,7 +174,7 @@ def _who_made(source: str | None, name: str | None, notes: str | None) -> str:
         return "Customer"
     if who:
         return "Admin" if who.lower() == "admin" else who
-    if "placed by admin" in note or note.startswith("[phone]") or src in {"offline", "phone"}:
+    if note.startswith("[phone]") or src in {"offline", "phone"}:
         return "Admin"
     return "Customer"
 

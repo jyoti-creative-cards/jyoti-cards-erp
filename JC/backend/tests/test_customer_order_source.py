@@ -44,6 +44,28 @@ def test_order_source_line_app_and_offline():
     assert customer_order_source_line(None, admin) == "Offline order by Admin"
     assert customer_order_by_label(None, admin) == "Admin"
 
+    blank = SimpleNamespace(
+        id=4, order_source=None, placed_by_name=None, customer_notes="Order placed by admin (phone)",
+    )
+    assert customer_order_source_line(None, blank) == "From party (our app)"
+    assert customer_order_by_label(None, blank) == "Party (app)"
+
+    staff_blank = SimpleNamespace(
+        id=5, order_source="offline", placed_by_name="Nikhil",
+        customer_notes="Order placed by admin (phone)",
+    )
+    assert customer_order_source_line(None, staff_blank) == "Offline order by Nikhil"
+    assert customer_order_by_label(None, staff_blank) == "Nikhil"
+
+
+def test_blank_staff_note_is_not_stored_as_admin():
+    from app.routers.customer_orders.placing import staff_order_note
+
+    assert staff_order_note(None) is None
+    assert staff_order_note("   ") is None
+    assert staff_order_note("Order placed by admin (phone)") is None
+    assert staff_order_note("flower book") == "flower book"
+
 
 def test_order_receipt_pdf_includes_source_date_and_who():
     placed = datetime(2026, 9, 30, 6, 24, tzinfo=timezone.utc)

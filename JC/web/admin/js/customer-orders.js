@@ -633,11 +633,15 @@ const CustomerOrders = (() => {
     return markStrip((p && p.marking) || "", p.customer_id, String(p.bill_id || ""));
   }
 
+  function staffNote(text) {
+    const value = String(text || "").replace(/\s+/g, " ").trim();
+    const skip = ["order placed by admin (phone)", "offline order", "order placed by admin"];
+    return skip.includes(value.toLowerCase()) ? "" : value;
+  }
+
   function markingBanner(note) {
-    const text = String(note || "").trim();
+    const text = staffNote(note);
     if (!text) return "";
-    const lower = text.toLowerCase();
-    if (lower === "order placed by admin (phone)" || lower === "offline order") return "";
     return `<div style="margin-top:6px;padding:8px 10px;background:#fee2e2;border:1px solid #dc2626;border-radius:6px;font-weight:700;font-size:15px;color:#b91c1c;">Marking: ${ctx.esc(text)}</div>`;
   }
 
@@ -1634,7 +1638,7 @@ const CustomerOrders = (() => {
         if (ctx.isAdmin?.()) more.push({ label: "Void (recycle bin)", onclick: `CustomerOrders.voidPlacement(${p.id})`, danger: true });
         return HubUI.partyCard({
           title: p.display_name || `Order #${p.id}`,
-          meta: `${ctx.fmtDay(p.display_date)}${p.customer_notes ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(p.customer_notes)}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
+          meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
           pillHtml: p.cancel_reason ? HubUI.pill("Cancelled", "danger") : "",
           primaryLabel: canEdit ? "Edit" : null,
           primaryOnclick: canEdit ? `CustomerOrders.openEditPlacement(${p.id})` : "",
@@ -1667,7 +1671,7 @@ const CustomerOrders = (() => {
       </tbody></table>`;
       return HubUI.partyCard({
         title: p.display_name || `Placement #${p.id}`,
-        meta: `${ctx.fmtDay(p.display_date)}${p.customer_notes ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(p.customer_notes)}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
+        meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
         pillHtml: currentBucket === "cancelled" || p.cancel_reason || p.status === "cancelled"
           ? HubUI.pill("Cancelled", "danger")
           : HubUI.pill(currentBucket === "closed" || p.status === "closed" ? "Closed" : "History", "muted"),
@@ -1785,7 +1789,7 @@ const CustomerOrders = (() => {
     offlineStep = 2;
     offlineCustomerId = currentOrder.customer_id;
     offlineCustomerName = currentOrder.customer_name || currentOrder.customer_label || "";
-    offlineNotes = p.customer_notes || "";
+    offlineNotes = staffNote(p.customer_notes);
     offlinePreview = null;
     offlineBusy = false;
     offlineSearchQuery = "";
@@ -4138,7 +4142,7 @@ const CustomerOrders = (() => {
 
   function bookedOrdersHtml(detail) {
     const lines = detail?.open_lines || [];
-    const notes = (detail?.placements || []).map(p => p.customer_notes).filter(Boolean);
+    const notes = (detail?.placements || []).map(p => staffNote(p.customer_notes)).filter(Boolean);
     if (!lines.length && !notes.length) {
       return `<p style="font-size:13px;color:var(--muted);margin:6px 0 10px;">No confirmed order waiting for this customer.</p>`;
     }

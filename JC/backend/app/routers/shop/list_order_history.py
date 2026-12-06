@@ -56,6 +56,11 @@ logger = logging.getLogger("jc.shop")
 
 from app.routers.shop.router import router
 
+def _visible_note(value: str | None) -> str | None:
+    from app.services.customer_selling.marking import clean_mark
+
+    return clean_mark(value)
+
 @router.get("/orders/history", response_model=List[ShopOrderHistoryPublic])
 def list_order_history(
     db: Session = Depends(get_db),
@@ -123,7 +128,7 @@ def list_order_history(
                 id=p.id,
                 placed_at=p.placed_at.isoformat(),
                 status=_dealer_status(qty_sum, ship_sum),
-                customer_notes=p.customer_notes,
+                customer_notes=_visible_note(p.customer_notes),
                 total_amount=format(total, "f"),
                 has_order_document=bool(p.document_key),
                 lines=hist_lines,
@@ -215,7 +220,7 @@ def list_my_orders(
                 id=placement.id,
                 status=state,
                 placed_at=placement.placed_at.isoformat(),
-                customer_notes=placement.customer_notes,
+                customer_notes=_visible_note(placement.customer_notes),
                 total_amount=format(total, "f"),
                 items=[
                     PortalOrderItem(

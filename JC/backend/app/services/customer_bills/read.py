@@ -110,6 +110,12 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
     }
 
 
+def _visible_note(value: str | None) -> str | None:
+    from app.services.customer_selling.marking import clean_mark
+
+    return clean_mark(value)
+
+
 def billable_orders(db: Session, customer_id: int) -> list[dict]:
     """Confirmed orders that still have quantity to bill.
 
@@ -206,7 +212,7 @@ def billable_orders(db: Session, customer_id: int) -> list[dict]:
                 "placed_at": placement.placed_at,
                 "order_source": placement.order_source,
                 "placed_by_name": placement.placed_by_name,
-                "customer_notes": placement.customer_notes,
+                "customer_notes": _visible_note(placement.customer_notes),
                 "lines": shown,
             }
         )

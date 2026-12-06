@@ -68,6 +68,11 @@ from app.services.void_service import void_customer_bill, void_customer_placemen
 
 from app.routers.customer_orders.router import router
 
+def _visible_note(value: str | None) -> str | None:
+    from app.services.customer_selling.marking import clean_mark
+
+    return clean_mark(value)
+
 def _line_net_rate(bill: CustomerBill, ln: CustomerBillLine) -> str | None:
     totals = bill.totals_json if isinstance(bill.totals_json, dict) else {}
     cid = int(ln.catalog_product_id)
@@ -316,7 +321,7 @@ def get_customer_order_detail(
                 CustomerPlacementOut(
                     id=int(order["placement_id"]),
                     status="open",
-                    customer_notes=order.get("customer_notes"),
+                    customer_notes=_visible_note(order.get("customer_notes")),
                     placed_at=order["placed_at"],
                     display_date=order["placed_at"],
                     display_name=f"Order #{order['placement_id']}",
@@ -397,7 +402,7 @@ def get_customer_order_detail(
             CustomerPlacementOut(
                 id=p.id,
                 status=p.status,
-                customer_notes=p.customer_notes,
+                customer_notes=_visible_note(p.customer_notes),
                 cancel_reason=p.cancel_reason,
                 placed_at=p.placed_at,
                 display_date=p.placed_at,

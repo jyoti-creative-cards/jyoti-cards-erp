@@ -70,6 +70,16 @@ from app.services.void_service import void_customer_bill, void_customer_placemen
 
 from app.routers.customer_orders.router import router
 
+_CANNED_ORDER_NOTES = {"order placed by admin (phone)", "offline order", "order placed by admin"}
+
+
+def staff_order_note(narration: str | None) -> str | None:
+    """A blank staff note stays blank. The old default named the admin."""
+    text = (narration or "").strip()
+    if not text or text.lower() in _CANNED_ORDER_NOTES:
+        return None
+    return text
+
 
 def _reject_duplicate_order(db: Session, customer_id: int, body: OfflineCustomerOrderIn, ignore_placement_id: int | None = None) -> None:
     if body.confirm_duplicate:
@@ -266,7 +276,7 @@ def replace_placement_endpoint(
                 }
                 for ln in body.lines
             ],
-            customer_notes=(body.narration or "").strip() or None,
+            customer_notes=staff_order_note(body.narration),
             customer_name=customer.business_name,
             allow_negative_stock=True,  # admin offline edit may oversell
         )
@@ -354,7 +364,7 @@ def get_placement_detail(
     return CustomerPlacementOut(
         id=placement.id,
         status=view.get("status") or placement.status,
-        customer_notes=placement.customer_notes,
+        customer_notes=staff_order_note(placement.customer_notes),
         cancel_reason=placement.cancel_reason,
         placed_at=placement.placed_at,
         display_date=view.get("display_date") or placement.placed_at,
@@ -580,7 +590,7 @@ def create_offline_customer_order(
                 }
                 for ln in body.lines
             ],
-            customer_notes=(body.narration or "").strip() or "Order placed by admin (phone)",
+            customer_notes=staff_order_note(body.narration),
             placed_on=body.placed_on,
             allow_negative_stock=True,  # offline admin may oversell; portal stays strict
             order_source="offline",

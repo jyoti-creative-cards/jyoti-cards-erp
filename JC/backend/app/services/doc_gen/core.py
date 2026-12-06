@@ -53,9 +53,6 @@ def customer_order_by_label(
         )
         if log:
             return "Admin" if log.actor_type == "admin" else (log.actor_name or "Staff")
-        notes = (placement.customer_notes or "").lower()
-        if "placed by admin" in notes:
-            return "Admin"
     name = (fallback_name or "").strip()
     if (fallback_type or "").strip() == "admin" or name.lower() == "admin":
         return "Admin"
@@ -126,11 +123,16 @@ def source_order_for_customer(db: Session, customer_id: int, product_ids: list[i
             if log is not None:
                 label = "Admin" if log.actor_type == "admin" else (log.actor_name or "Staff")
             else:
-                notes = (row.customer_notes or "").lower()
-                label = "Admin" if "placed by admin" in notes else "Party (app)"
+                label = "Party (app)"
         if label and label != "—" and label not in names:
             names.append(label)
     return seen[0].placed_at, ", ".join(names[:3]) or None
+
+
+def _visible_order_note(notes: str | None) -> str | None:
+    from app.services.customer_selling.marking import clean_mark
+
+    return clean_mark(notes)
 
 
 def customer_order_source_line(db: Session, placement: CustomerOrderPlacement) -> str:
@@ -143,24 +145,22 @@ def customer_order_source_line(db: Session, placement: CustomerOrderPlacement) -
         label = "Admin" if who.lower() == "admin" or not who else who
         return f"Offline order by {label}"
 
-    from app.models.activity_log import ActivityLog
+    if db is not None:
+        from app.models.activity_log import ActivityLog
 
-    log = (
-        db.query(ActivityLog)
-        .filter(
-            ActivityLog.action == "offline_order",
-            ActivityLog.entity_type == "customer_order",
-            ActivityLog.entity_id == placement.id,
+        log = (
+            db.query(ActivityLog)
+            .filter(
+                ActivityLog.action == "offline_order",
+                ActivityLog.entity_type == "customer_order",
+                ActivityLog.entity_id == placement.id,
+            )
+            .order_by(ActivityLog.id.asc())
+            .first()
         )
-        .order_by(ActivityLog.id.asc())
-        .first()
-    )
-    if log:
-        label = "Admin" if log.actor_type == "admin" else (log.actor_name or "Staff")
-        return f"Offline order by {label}"
-    notes = (placement.customer_notes or "").lower()
-    if "placed by admin" in notes:
-        return "Offline order by Admin"
+        if log:
+            label = "Admin" if log.actor_type == "admin" else (log.actor_name or "Staff")
+            return f"Offline order by {label}"
     return "From party (our app)"
 from app.services.storage import (
     customer_bill_key,
@@ -249,7 +249,7 @@ def generate_customer_order_document(db: Session, placement_id: int) -> str | No
         customer_city=_card_or_live(view, party.get("city_name"), city_name),
         lines=pdf_lines,
         image_urls={},
-        customer_notes=placement.customer_notes,
+        customer_notes=_visible_order_note(placement.customer_notes),
         placed_at=view.get("display_date") or placement.placed_at,
         outstanding=outstanding,
         source_line=customer_order_source_line(db, placement),
@@ -417,7 +417,7 @@ def generate_customer_bill_document(
         totals=totals,
         generated_at=bill.created_at or datetime.now(timezone.utc),
         invoice_date=bill_invoice_date(bill),
-        customer_notes=placement.customer_notes if placement else None,
+        customer_notes=_visible_order_note(placement.customer_notes) if placement else None,
         narration=party_narration,
         item_image_urls=None,
         order_created_at=order_at,

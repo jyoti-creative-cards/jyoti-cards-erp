@@ -17,6 +17,46 @@ def clean_mark(value: str | None) -> str | None:
     return text[:MARK_MAX]
 
 
+def latest_typed_note(value: str | None) -> str | None:
+    """Last sentence the customer typed. Older notes are joined with ; or ·."""
+    latest = None
+    for piece in str(value or "").replace(";", "·").split("·"):
+        text = clean_mark(piece)
+        if text:
+            latest = text
+    return latest
+
+
+def latest_portal_notes(db: Session, customer_ids: list[int]) -> dict[int, str]:
+    """Newest note a customer typed while placing an order, one per customer."""
+    if not customer_ids:
+        return {}
+    from sqlalchemy import func
+
+    from app.models.customer_order import CustomerOrderPlacement
+
+    rows = (
+        db.query(CustomerOrder.customer_id, CustomerOrderPlacement.customer_notes)
+        .join(CustomerOrderPlacement, CustomerOrderPlacement.customer_order_id == CustomerOrder.id)
+        .filter(
+            CustomerOrder.customer_id.in_(list(customer_ids)),
+            CustomerOrderPlacement.deleted_at.is_(None),
+            func.lower(func.coalesce(CustomerOrderPlacement.order_source, "")).in_(tuple(PORTAL_SOURCES)),
+        )
+        .order_by(CustomerOrderPlacement.placed_at.desc().nulls_last(), CustomerOrderPlacement.id.desc())
+        .all()
+    )
+    found: dict[int, str] = {}
+    for cid, notes in rows:
+        cid = int(cid)
+        if cid in found:
+            continue
+        text = latest_typed_note(notes)
+        if text:
+            found[cid] = text
+    return found
+
+
 def _merge(current: str | None, extra: str | None) -> str | None:
     left = clean_mark(current)
     right = clean_mark(extra)

@@ -135,6 +135,14 @@ def _visible_order_note(notes: str | None) -> str | None:
     return clean_mark(notes)
 
 
+def _latest_customer_note(db: Session, customer_id: int | None) -> str | None:
+    if not customer_id:
+        return None
+    from app.services.customer_selling.marking import latest_portal_notes
+
+    return latest_portal_notes(db, [int(customer_id)]).get(int(customer_id))
+
+
 def customer_order_source_line(db: Session, placement: CustomerOrderPlacement) -> str:
     """App order vs offline, and who typed the offline order."""
     source = (getattr(placement, "order_source", None) or "").strip()
@@ -249,7 +257,7 @@ def generate_customer_order_document(db: Session, placement_id: int) -> str | No
         customer_city=_card_or_live(view, party.get("city_name"), city_name),
         lines=pdf_lines,
         image_urls={},
-        customer_notes=_visible_order_note(placement.customer_notes),
+        customer_notes=_latest_customer_note(db, customer_id) or _visible_order_note(placement.customer_notes),
         placed_at=view.get("display_date") or placement.placed_at,
         outstanding=outstanding,
         source_line=customer_order_source_line(db, placement),
@@ -417,7 +425,7 @@ def generate_customer_bill_document(
         totals=totals,
         generated_at=bill.created_at or datetime.now(timezone.utc),
         invoice_date=bill_invoice_date(bill),
-        customer_notes=_visible_order_note(placement.customer_notes) if placement else None,
+        customer_notes=_latest_customer_note(db, bill.customer_id) or (_visible_order_note(placement.customer_notes) if placement else None),
         narration=party_narration,
         item_image_urls=None,
         order_created_at=order_at,

@@ -447,6 +447,8 @@ def _summaries_batch(db: Session, orders: list[CustomerOrder]) -> list[CustomerO
     cities = {c.id: c for c in db.query(City).filter(City.id.in_(city_ids)).all()} if city_ids else {}
     sources = _sources_for_received_many(db, ids)
     pairs = _order_pairs(db, orders)
+    from app.services.customer_selling.marking import latest_portal_notes
+    cust_notes = latest_portal_notes(db, cids)
     search_by_order: dict[int, dict] = defaultdict(lambda: {"text": set(), "prices": []})
     open_bits = (
         db.query(
@@ -499,7 +501,7 @@ def _summaries_batch(db: Session, orders: list[CustomerOrder]) -> list[CustomerO
                 city_name=city.name if city else None,
                 narration=shown,
                 marking=shown,
-                customer_marking=None,
+                customer_marking=cust_notes.get(order.customer_id),
                 markings=[shown] if shown else [],
                 search_text=" ".join(sorted(search_by_order[order.id]["text"])),
                 prices=search_by_order[order.id]["prices"],
@@ -531,6 +533,8 @@ def _summary(db: Session, order: CustomerOrder) -> CustomerOrderSummary:
     city = db.get(City, cust.city_id) if cust and cust.city_id else None
     display_date = order.updated_at
     shown = single_mark(*_order_pairs(db, [order]).get(order.id, (None, None)))
+    from app.services.customer_selling.marking import latest_portal_notes
+    cust_note = latest_portal_notes(db, [order.customer_id]).get(order.customer_id)
     return CustomerOrderSummary(
         id=order.id,
         customer_id=order.customer_id,
@@ -551,7 +555,7 @@ def _summary(db: Session, order: CustomerOrder) -> CustomerOrderSummary:
         city_name=city.name if city else None,
         narration=shown,
         marking=shown,
-        customer_marking=None,
+        customer_marking=cust_note,
         markings=[shown] if shown else [],
     )
 
@@ -675,6 +679,8 @@ def list_customer_orders(
                 catalogue_cids.add(int(cid))
         touched_by_cid = {int(r[0]): r[3] for r in rows}
         creators_by_cid, marks_by_cid = _confirmed_tile(db, cids)
+        from app.services.customer_selling.marking import latest_portal_notes
+        cust_notes = latest_portal_notes(db, cids)
         placed_by_cid: dict[int, object] = {}
         if received_ids:
             order_cid = {o.id: o.customer_id for o in received_rows}
@@ -718,7 +724,7 @@ def list_customer_orders(
                     city_name=cities.get(cust_obj.city_id) if cust_obj and cust_obj.city_id else None,
                     narration=(shown_open := marks_by_cid.get(cid)),
                     marking=shown_open,
-                    customer_marking=None,
+                    customer_marking=cust_notes.get(cid),
                     markings=[shown_open] if shown_open else [],
                     search_lines=lines_by_cid.get(cid, []),
                     search_text=" ".join(ln["text"] for ln in lines_by_cid.get(cid, [])),
@@ -818,6 +824,8 @@ def list_customer_orders(
         customers_by_id = {
             c.id: c for c in db.query(Customer).filter(Customer.id.in_(bill_cids)).all()
         } if bill_cids else {}
+        from app.services.customer_selling.marking import latest_portal_notes
+        bill_notes = latest_portal_notes(db, bill_cids)
         city_ids = {c.city_id for c in customers_by_id.values() if c.city_id}
         cities = {c.id: c.name for c in (db.query(City).filter(City.id.in_(city_ids)).all() if city_ids else [])}
         marks_by_cid = _best_customer_pairs(db, bill_cids)
@@ -874,7 +882,7 @@ def list_customer_orders(
                     city_name=cities.get(cust_obj.city_id) if cust_obj and cust_obj.city_id else None,
                     narration=shown,
                     marking=shown,
-                    customer_marking=None,
+                    customer_marking=bill_notes.get(int(cid)),
                     markings=[shown] if shown else [],
                 )
             )

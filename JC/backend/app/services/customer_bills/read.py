@@ -100,12 +100,15 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
         .first()
     )
     repeat = _last_piece(latest_bill[0] if latest_bill else None) or single_mark(staff, cust) or ""
+    from app.services.customer_selling.marking import latest_portal_notes
+
+    note = latest_portal_notes(db, [customer_id]).get(int(customer_id)) or ""
     return {
         "lines": out,
         "orders": orders,
         "default_narration": "",
         "latest_marking": repeat,
-        "customer_marking": "",
+        "customer_marking": note,
         "credit": credit_status(db, customer_id),
     }
 

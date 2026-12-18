@@ -132,13 +132,15 @@ const OrderDesk = (() => {
         row.total_pcs ? `${row.total_pcs} pcs` : "",
       ].filter(Boolean);
       const lines = (row.lines || []).slice(0, 6).map(l => `${l.our_product_id} × ${l.quantity}`).join(" · ");
-      return `${esc(bits.join(" · "))}${lines ? `<div>${esc(lines)}</div>` : ""}`;
+      const note = row.customer_marking ? `<div style="color:#b91c1c;font-weight:700;">${esc(row.customer_marking)}</div>` : "";
+      return `${esc(bits.join(" · "))}${lines ? `<div>${esc(lines)}</div>` : ""}${note}`;
     }
     const bits = [row.total_quantity ? `${row.total_quantity} pcs` : "", row.amount ? money(row.amount) : ""].filter(Boolean);
     let badges = "";
     if (row.marker_1) badges += ` <span class="badge badge-blue" style="font-size:11px;">${esc(row.marker_1)}</span>`;
     if (row.marker_2) badges += ` <span class="badge badge-amber" style="font-size:11px;">${esc(row.marker_2)}</span>`;
-    const mark = row.marking ? `<div style="color:#b91c1c;font-weight:700;">${esc(row.marking)}</div>` : "";
+    const note = row.customer_marking || row.marking;
+    const mark = note ? `<div style="color:#b91c1c;font-weight:700;">${esc(note)}</div>` : "";
     return `${esc(bits.join(" · "))}${badges}${mark}`;
   }
 
@@ -821,7 +823,7 @@ const OrderDesk = (() => {
       customerId: row.customer_id,
       placementId: placement.id,
       lines,
-      narration: ownMark(row.marking) || ownMark(placement.customer_notes) || "",
+      narration: ownMark(row.customer_marking) || ownMark(placement.customer_notes) || ownMark(row.marking) || "",
       latestMark: (detail && detail.latest_marking) || ownMark(row.marking) || "",
       placedOn: String(placement.placed_at || row.display_date || today()).slice(0, 10),
       party: detail,
@@ -865,7 +867,7 @@ const OrderDesk = (() => {
       packagingCharges: "",
       additionalCharges: [{ name: "", amount: "" }],
       billSeriesId: L().defaultBillSeriesId(shared.series),
-      narration: "",
+      narration: ownMark(pctx.customer_marking) || "",
       latestMark: pctx.latest_marking || "",
       billDate: today(),
       pickedCatalogs: {},

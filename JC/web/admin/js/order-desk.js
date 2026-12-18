@@ -372,7 +372,7 @@ const OrderDesk = (() => {
   function markButton(row) {
     const parcel = filter === "billed" || filter === "dispatched";
     const bills = parcel && row.bill_id ? String(row.bill_id) : "";
-    const text = onlyMark(row.marking);
+    const text = onlyMark(row.customer_marking || row.marking);
     const who = bills ? `bill:${bills}` : `order:${Number(row.customer_id)}`;
     const open = `event.stopPropagation();CustomerOrders.openTileMark('marking',${Number(row.customer_id)},'${bills}')`;
     if (!text) {
@@ -437,7 +437,7 @@ const OrderDesk = (() => {
       if (bills.length === 1 && r.bill_id) return String(r.bill_id) === bills[0];
       return !r.bill_id || bills.length !== 1;
     });
-    return (row && row.marking) || "";
+    return (row && (row.customer_marking || row.marking)) || "";
   }
 
   function reload() {

@@ -29,6 +29,29 @@ def latest_typed_note(value: str | None) -> str | None:
 
 def latest_portal_notes(db: Session, customer_ids: list[int]) -> dict[int, str]:
     """Newest note a customer typed while placing an order, one per customer."""
+    lists = portal_note_lists(db, customer_ids)
+    return {cid: notes[0] for cid, notes in lists.items() if notes}
+
+
+def _unique_notes(rows: list[tuple[int, str | None]]) -> dict[int, list[str]]:
+    found: dict[int, list[str]] = {}
+    seen: dict[int, set[str]] = {}
+    for cid, notes in rows:
+        cid = int(cid)
+        text = clean_mark(notes)
+        if not text:
+            continue
+        key = text.casefold()
+        bag = seen.setdefault(cid, set())
+        if key in bag:
+            continue
+        bag.add(key)
+        found.setdefault(cid, []).append(text)
+    return found
+
+
+def portal_note_lists(db: Session, customer_ids: list[int]) -> dict[int, list[str]]:
+    """Every portal note for these customers, newest first."""
     if not customer_ids:
         return {}
     from sqlalchemy import func
@@ -46,15 +69,112 @@ def latest_portal_notes(db: Session, customer_ids: list[int]) -> dict[int, str]:
         .order_by(CustomerOrderPlacement.placed_at.desc().nulls_last(), CustomerOrderPlacement.id.desc())
         .all()
     )
-    found: dict[int, str] = {}
-    for cid, notes in rows:
-        cid = int(cid)
-        if cid in found:
+    return _unique_notes([(int(cid), notes) for cid, notes in rows])
+
+
+def stage_customer_notes(db: Session, customer_ids: list[int], stage: str) -> dict[int, list[str]]:
+    """Portal notes on the orders that are still in this stage, newest first."""
+    if not customer_ids:
+        return {}
+    from sqlalchemy import func
+
+    from app.models.customer_order import CustomerOrderLine, CustomerOrderPlacement
+
+    q = (
+        db.query(CustomerOrder.customer_id, CustomerOrderPlacement.customer_notes)
+        .join(CustomerOrderPlacement, CustomerOrderPlacement.customer_order_id == CustomerOrder.id)
+        .join(CustomerOrderLine, CustomerOrderLine.placement_id == CustomerOrderPlacement.id)
+        .filter(
+            CustomerOrder.customer_id.in_(list(customer_ids)),
+            CustomerOrder.is_open.is_(True),
+            CustomerOrderPlacement.deleted_at.is_(None),
+            CustomerOrderLine.status == "active",
+            CustomerOrderLine.quantity > CustomerOrderLine.quantity_billed,
+            func.lower(func.coalesce(CustomerOrderPlacement.order_source, "")).in_(tuple(PORTAL_SOURCES)),
+        )
+    )
+    if stage == "received":
+        q = q.filter(CustomerOrder.bucket == "received", CustomerOrderPlacement.status == "received")
+    elif stage == "open":
+        q = q.filter(
+            CustomerOrder.bucket == "open",
+            CustomerOrderPlacement.status.in_(("open", "received")),
+        )
+    else:
+        return {}
+    rows = q.order_by(
+        CustomerOrderPlacement.placed_at.desc().nulls_last(),
+        CustomerOrderPlacement.id.desc(),
+    ).all()
+    found = _unique_notes([(int(cid), notes) for cid, notes in rows])
+    bucket = "received" if stage == "received" else "open"
+    for order in (
+        db.query(CustomerOrder)
+        .filter(
+            CustomerOrder.customer_id.in_(list(customer_ids)),
+            CustomerOrder.is_open.is_(True),
+            CustomerOrder.bucket == bucket,
+        )
+        .all()
+    ):
+        cid = int(order.customer_id)
+        if found.get(cid):
             continue
-        text = latest_typed_note(notes)
+        text = clean_mark(order.customer_marking)
         if text:
-            found[cid] = text
+            found[cid] = [text]
     return found
+
+
+def notes_for_placements(db: Session, placement_ids: list[int]) -> list[str]:
+    """Portal notes on these orders, newest first."""
+    ids = [int(pid) for pid in placement_ids if pid]
+    if not ids:
+        return []
+    from sqlalchemy import func
+
+    from app.models.customer_order import CustomerOrderPlacement
+
+    rows = (
+        db.query(CustomerOrderPlacement.customer_notes)
+        .filter(
+            CustomerOrderPlacement.id.in_(ids),
+            CustomerOrderPlacement.deleted_at.is_(None),
+            func.lower(func.coalesce(CustomerOrderPlacement.order_source, "")).in_(tuple(PORTAL_SOURCES)),
+        )
+        .order_by(CustomerOrderPlacement.placed_at.desc().nulls_last(), CustomerOrderPlacement.id.desc())
+        .all()
+    )
+    found = _unique_notes([(0, notes) for (notes,) in rows])
+    return found.get(0, [])
+
+
+def notes_for_bill(db: Session, bill) -> list[str]:
+    """Customer notes for the orders on this bill."""
+    ids = getattr(bill, "source_placement_ids", None) or []
+    if isinstance(ids, list) and ids:
+        return notes_for_placements(db, ids)
+    placement_id = getattr(bill, "placement_id", None)
+    if placement_id:
+        from app.models.customer_order import CustomerOrderPlacement
+
+        placement = db.get(CustomerOrderPlacement, int(placement_id))
+        text = clean_mark(placement.customer_notes) if placement is not None else None
+        if text:
+            return [text]
+    note = latest_portal_notes(db, [int(bill.customer_id)]).get(int(bill.customer_id))
+    return [note] if note else []
+
+
+def staff_mark_visible(mark: str | None, customer_notes: list[str] | None) -> str | None:
+    """Staff words only. A customer note that was copied onto the marking is not staff text."""
+    text = clean_mark(mark)
+    if not text:
+        return None
+    notes = {clean_mark(note).casefold() for note in (customer_notes or []) if clean_mark(note)}
+    if text.casefold() in notes:
+        return None
+    return text
 
 
 def _merge(current: str | None, extra: str | None) -> str | None:
@@ -96,6 +216,7 @@ def carry_marks(src: CustomerOrder | None, dest: CustomerOrder | None) -> None:
     cust = clean_mark(src.customer_marking)
     if staff:
         dest.marking = staff
+        dest.marking_show_to_customer = bool(getattr(src, "marking_show_to_customer", False))
     if cust:
         dest.customer_marking = cust
 
@@ -173,8 +294,17 @@ def mark_list(staff: str | None, cust: str | None = None) -> list[str]:
     return [text] if text else []
 
 
-def set_live_marking(db: Session, customer_id: int, *, kind: str, text: str | None, actor: str | None = None) -> None:
-    """Write the sentence onto the customer's live order. Empty clears it."""
+def set_live_marking(
+    db: Session,
+    customer_id: int,
+    *,
+    kind: str,
+    text: str | None,
+    actor: str | None = None,
+    show_to_customer: bool | None = None,
+) -> None:
+    """Write the staff sentence onto the customer's live order. Empty clears it.
+    Customer notes stay on the order that the customer typed them on."""
     value = clean_mark(text)
     previous = live_order_marking(db, customer_id) if kind == "marking" else None
     orders = (
@@ -199,13 +329,22 @@ def set_live_marking(db: Session, customer_id: int, *, kind: str, text: str | No
             order.customer_marking = value
         else:
             order.marking = value
-            order.customer_marking = None
+            if show_to_customer is not None:
+                order.marking_show_to_customer = bool(show_to_customer) and bool(value)
+            elif not value:
+                order.marking_show_to_customer = False
     if kind == "marking":
-        paint_tile_marking(db, customer_id, value)
-        _follow_mark_onto_open_bills(db, customer_id, previous, value, actor)
+        _follow_mark_onto_open_bills(db, customer_id, previous, value, actor, show_to_customer)
 
 
-def _follow_mark_onto_open_bills(db: Session, customer_id: int, previous: str | None, value: str | None, actor: str | None) -> None:
+def _follow_mark_onto_open_bills(
+    db: Session,
+    customer_id: int,
+    previous: str | None,
+    value: str | None,
+    actor: str | None,
+    show_to_customer: bool | None = None,
+) -> None:
     """A bill that still shows this marking keeps the new words until it is dispatched."""
     from app.models.customer_bill import CustomerBill
     from app.services.text_events import remember
@@ -225,6 +364,10 @@ def _follow_mark_onto_open_bills(db: Session, customer_id: int, previous: str | 
         if current and current != previous:
             continue
         bill.narration = value
+        if show_to_customer is not None:
+            bill.narration_show_to_customer = bool(show_to_customer) and bool(value)
+        elif not value:
+            bill.narration_show_to_customer = False
         remember(db, kind="bill", subject=str(bill.id), body=value or "", actor=actor)
 
 

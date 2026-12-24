@@ -332,15 +332,17 @@ def list_parcels(
         for ln in db.query(CustomerBillLine).filter(CustomerBillLine.bill_id.in_(bill_ids)).all():
             lines_by_bill.setdefault(ln.bill_id, []).append(ln)
 
-    from app.services.customer_selling.marking import clean_mark, latest_portal_notes
+    from app.services.customer_selling.marking import clean_mark, notes_for_bill, staff_mark_visible
 
-    cust_notes = latest_portal_notes(db, list(customer_ids))
     out = []
     for b in rows:
         c = cust_map.get(b.customer_id)
         d = _parcel_dict(db, b, agents, customer=c, lines=lines_by_bill.get(b.id, []))
-        d["marking"] = clean_mark(b.narration)
-        d["customer_marking"] = cust_notes.get(b.customer_id)
+        notes = notes_for_bill(db, b)
+        d["marking"] = staff_mark_visible(b.narration, notes)
+        d["customer_markings"] = notes
+        d["customer_marking"] = notes[0] if notes else None
+        d["marking_show_to_customer"] = bool(getattr(b, "narration_show_to_customer", False)) and bool(d["marking"])
         if c and c.city_id:
             d["customer_city"] = cities.get(c.city_id)
         if c:

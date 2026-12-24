@@ -10,6 +10,7 @@ const OrderDesk = (() => {
   let forms = {};
   let saving = false;
   let shared = { ready: false, agents: [], series: [], items: [] };
+  let openNoteKeys = {};
 
   function esc(s) {
     return (typeof HubUI !== "undefined" && HubUI.esc) ? HubUI.esc(s) : String(s ?? "");
@@ -183,8 +184,10 @@ const OrderDesk = (() => {
       <div>${hits}</div>
       <label class="label">Date</label>
       <input type="date" class="input" data-field="cdate" value="${esc(f.placedOn || "")}">
+      ${(f.customerNotes || []).length ? `<div style="margin:8px 0;padding:8px 10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;color:#9a3412;font-weight:700;">Customer: ${esc((f.customerNotes || []).join(" · "))}</div>` : ""}
       <label class="label">Marking</label>
       <textarea class="input" data-field="cmark" data-latest="${esc(f.latestMark || "")}" rows="3" style="background:#fee2e2;border:1px solid #dc2626;font-weight:800;color:#b91c1c;">${esc(f.narration || "")}</textarea>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;font-size:13px;"><input type="checkbox" data-field="cshow" ${f.showToCustomer ? "checked" : ""}> Show to customer</label>
       ${f.error ? `<p style="color:#b91c1c;font-weight:700;">${esc(f.error)}</p>` : ""}
       ${f.duplicateHtml || ""}`;
   }
@@ -299,8 +302,10 @@ const OrderDesk = (() => {
         <input type="checkbox" data-field="gst" ${f.gstEnabled ? "checked" : ""} onchange="OrderDesk.setGst('${key}', this.checked)"> GST
         ${f.gstEnabled ? `<input class="input" style="width:80px;" data-field="gstrate" value="${esc(f.gstRate || "18")}">` : ""}
       </label>
+      ${(f.customerNotes || []).length ? `<div style="margin:8px 0;padding:8px 10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;color:#9a3412;font-weight:700;">Customer: ${esc((f.customerNotes || []).join(" · "))}</div>` : ""}
       <label class="label">Marking</label>
       <textarea class="input" data-field="bmark" data-latest="${esc(f.latestMark || "")}" rows="3" style="background:#fee2e2;border:1px solid #dc2626;font-weight:800;color:#b91c1c;">${esc(f.narration || "")}</textarea>
+      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;font-size:13px;"><input type="checkbox" data-field="bshow" ${f.showToCustomer ? "checked" : ""}> Show to customer</label>
       <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Ctrl+Z repeats the latest marking.</p>
       ${keyBox}
       ${f.alsoPick ? `<p style="margin:8px 0 0;font-size:13px;color:var(--muted);">Saving also marks this dispatched.</p>` : ""}
@@ -369,16 +374,46 @@ const OrderDesk = (() => {
     return `co:${bucket}:${row.customer_id}`;
   }
 
+  function customerNotes(row) {
+    const list = Array.isArray(row && row.customer_markings) ? row.customer_markings : [];
+    const notes = list.map(n => String(n || "").trim()).filter(Boolean);
+    if (!notes.length && row && row.customer_marking) notes.push(String(row.customer_marking).trim());
+    return notes;
+  }
+
+  function customerNoteHtml(row) {
+    const notes = customerNotes(row);
+    if (!notes.length) return "";
+    const key = keyOf(row);
+    const open = !!openNoteKeys[key];
+    const more = notes.length > 1
+      ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-left:6px;padding:0 6px;" onclick="event.stopPropagation();OrderDesk.toggleNotes('${key}')">${open ? "▴" : "▾"}</button>`
+      : "";
+    const rest = open ? notes.slice(1).map(n => `<div style="margin-top:4px;">${esc(n)}</div>`).join("") : "";
+    return `<div style="margin:8px 14px;padding:10px 12px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;font-weight:800;font-size:15px;color:#9a3412;" onclick="event.stopPropagation()">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+        <div>Customer: ${esc(notes[0])}${rest}</div>
+        ${more}
+      </div>
+    </div>`;
+  }
+
   function markButton(row) {
     const parcel = filter === "billed" || filter === "dispatched";
     const bills = parcel && row.bill_id ? String(row.bill_id) : "";
-    const text = onlyMark(row.customer_marking || row.marking);
+    const text = onlyMark(row.marking);
     const who = bills ? `bill:${bills}` : `order:${Number(row.customer_id)}`;
     const open = `event.stopPropagation();CustomerOrders.openTileMark('marking',${Number(row.customer_id)},'${bills}')`;
+    const checked = row.marking_show_to_customer ? "checked" : "";
+    const box = text
+      ? `<label style="display:flex;align-items:center;gap:6px;margin:0 14px 4px;font-size:13px;" onclick="event.stopPropagation()">
+          <input type="checkbox" ${checked} onchange="event.stopPropagation();OrderDesk.setShowToCustomer(${Number(row.customer_id)}, '${bills}', this.checked)"> Show to customer
+        </label>`
+      : "";
     if (!text) {
       return `<button type="button" class="btn btn-secondary btn-sm" style="margin:8px 14px;" onclick="${open}">Add marking</button>`;
     }
-    return `<button type="button" data-mark-who="${who}" style="display:block;width:calc(100% - 28px);margin:8px 14px;padding:10px 12px;background:#fee2e2;border:1px solid #dc2626;border-radius:8px;font-weight:800;font-size:16px;color:#b91c1c;text-align:left;cursor:pointer;" onclick="${open}">Marking: ${esc(text)}</button>`;
+    return `<button type="button" data-mark-who="${who}" style="display:block;width:calc(100% - 28px);margin:8px 14px 4px;padding:10px 12px;background:#fee2e2;border:1px solid #dc2626;border-radius:8px;font-weight:800;font-size:16px;color:#b91c1c;text-align:left;cursor:pointer;" onclick="${open}">Marking: ${esc(text)}</button>${box}`;
   }
 
   function tileHtml(row) {
@@ -412,6 +447,7 @@ const OrderDesk = (() => {
         ${when ? `<div class="ord-order-card-time">${esc(when)}</div>` : ""}
       </div>
       ${created}
+      ${customerNoteHtml(row)}
       ${markButton(row)}
       <div data-tile-note="${savedNote}" onclick="event.stopPropagation()">
         <button type="button" class="btn btn-secondary btn-sm" style="margin:6px 14px;" onclick="event.stopPropagation();App.editTileNote('${savedNote}')">Add note</button>
@@ -437,7 +473,38 @@ const OrderDesk = (() => {
       if (bills.length === 1 && r.bill_id) return String(r.bill_id) === bills[0];
       return !r.bill_id || bills.length !== 1;
     });
-    return (row && (row.customer_marking || row.marking)) || "";
+    return (row && row.marking) || "";
+  }
+
+  function toggleNotes(key) {
+    if (openNoteKeys[key]) delete openNoteKeys[key];
+    else openNoteKeys[key] = true;
+    render();
+  }
+
+  async function setShowToCustomer(customerId, billIds, on) {
+    const bills = String(billIds || "").split(",").filter(Boolean).map(Number);
+    const row = (raw || []).find(r => {
+      if (Number(r.customer_id) !== Number(customerId)) return false;
+      if (bills.length === 1 && r.bill_id) return Number(r.bill_id) === bills[0];
+      return !bills.length;
+    });
+    try {
+      await api(`/customer-orders/customer/${customerId}/marking`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          kind: "marking",
+          text: (row && row.marking) || "",
+          bill_ids: bills,
+          show_to_customer: !!on,
+        }),
+      });
+      if (row) row.marking_show_to_customer = !!on;
+      render();
+    } catch (e) {
+      toast(e.message || "Could not save");
+      render();
+    }
   }
 
   function reload() {
@@ -558,6 +625,8 @@ const OrderDesk = (() => {
       const mark = val("[data-field=cmark]");
       if (date) f.placedOn = date.value || f.placedOn;
       if (mark) f.narration = mark.value;
+      const show = val("[data-field=cshow]");
+      if (show) f.showToCustomer = !!show.checked;
       return;
     }
     if (!f.lines) {
@@ -608,6 +677,8 @@ const OrderDesk = (() => {
     if (bdate) f.billDate = bdate.value;
     const mark = val("[data-field=bmark]");
     if (mark) f.narration = mark.value;
+    const show = val("[data-field=bshow]");
+    if (show) f.showToCustomer = !!show.checked;
     const gst = val("[data-field=gst]");
     if (gst) f.gstEnabled = gst.checked;
     const rate = val("[data-field=gstrate]");
@@ -823,8 +894,10 @@ const OrderDesk = (() => {
       customerId: row.customer_id,
       placementId: placement.id,
       lines,
-      narration: ownMark(row.customer_marking) || ownMark(placement.customer_notes) || ownMark(row.marking) || "",
-      latestMark: (detail && detail.latest_marking) || ownMark(row.marking) || "",
+      narration: ownMark(row.marking) || "",
+      latestMark: ownMark(row.marking) || "",
+      customerNotes: customerNotes(row),
+      showToCustomer: !!row.marking_show_to_customer,
       placedOn: String(placement.placed_at || row.display_date || today()).slice(0, 10),
       party: detail,
       otherCount: ((detail.placements || []).filter(p => p.status === "received").length > 1),
@@ -867,8 +940,10 @@ const OrderDesk = (() => {
       packagingCharges: "",
       additionalCharges: [{ name: "", amount: "" }],
       billSeriesId: L().defaultBillSeriesId(shared.series),
-      narration: ownMark(pctx.customer_marking) || "",
+      narration: ownMark(pctx.default_narration || pctx.latest_marking) || "",
       latestMark: pctx.latest_marking || "",
+      customerNotes: Array.isArray(pctx.customer_markings) ? pctx.customer_markings : (pctx.customer_marking ? [pctx.customer_marking] : []),
+      showToCustomer: !!pctx.marking_show_to_customer,
       billDate: today(),
       pickedCatalogs: {},
       dueCatalogs: [],
@@ -960,6 +1035,8 @@ const OrderDesk = (() => {
         ? bill.additional_charges.map(c => ({ name: c.name || "", amount: String(c.amount || "") }))
         : [{ name: "", amount: "" }],
       narration: bill.narration || "",
+      showToCustomer: !!bill.narration_show_to_customer,
+      customerNotes: Array.isArray(bill.customer_markings) ? bill.customer_markings : [],
       billDate: bill.bill_date ? String(bill.bill_date).slice(0, 10) : today(),
       pickedCatalogs: {},
       dueCatalogs: [],
@@ -1073,7 +1150,7 @@ const OrderDesk = (() => {
       }
       await api(`/customer-orders/customer/${f.customerId}/confirm`, {
         method: "POST",
-        body: JSON.stringify({ marking: f.narration || "" }),
+        body: JSON.stringify({ marking: f.narration || "", show_to_customer: !!f.showToCustomer }),
       });
       return;
     }
@@ -1148,6 +1225,7 @@ const OrderDesk = (() => {
       finally { saving = false; render(); }
       return;
     }
+    for (const key of keys) pull(key);
     saving = true;
     render();
     const done = [];
@@ -1183,7 +1261,7 @@ const OrderDesk = (() => {
   }
 
   return {
-    open, openFresh, reload, setFilter, setHideCatalogues, setFrom, setTo, toggle, selectAll, newOrder, openTile, markingFor, act, pull,
+    open, openFresh, reload, setFilter, setHideCatalogues, setFrom, setTo, toggle, selectAll, newOrder, openTile, markingFor, toggleNotes, setShowToCustomer, act, pull,
     setConfirmSearch, setBillSearch, addBillSearchEnter, paintBillStock, setCatalogsComplete, setMode, setTransportBit, setHandler, setDisc, setGst, setBillAgent,
     addCharge, toggleCatalog, togglePlacement, toggleConfirmAddon, toggleBillAddon,
     removeConfirmLine, removeBillLine, addConfirmItem, addBillItem,

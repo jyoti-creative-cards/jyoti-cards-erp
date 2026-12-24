@@ -100,15 +100,29 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
         .first()
     )
     repeat = _last_piece(latest_bill[0] if latest_bill else None) or single_mark(staff, cust) or ""
-    from app.services.customer_selling.marking import latest_portal_notes
+    from app.services.customer_selling.marking import clean_mark, staff_mark_visible
 
-    note = latest_portal_notes(db, [customer_id]).get(int(customer_id)) or ""
+    notes = []
+    seen = set()
+    for order in reversed(orders):
+        source = str(order.get("order_source") or "").strip().lower()
+        if source not in {"app", "portal", "shop"}:
+            continue
+        text = clean_mark(order.get("customer_notes"))
+        if not text or text.casefold() in seen:
+            continue
+        seen.add(text.casefold())
+        notes.append(text)
+    staff = staff_mark_visible(clean_mark(chosen.marking) if chosen is not None else None, notes)
+    show = bool(getattr(chosen, "marking_show_to_customer", False)) and bool(staff)
     return {
         "lines": out,
         "orders": orders,
-        "default_narration": "",
-        "latest_marking": repeat,
-        "customer_marking": note,
+        "default_narration": staff or "",
+        "latest_marking": staff or repeat,
+        "customer_marking": notes[0] if notes else "",
+        "customer_markings": notes,
+        "marking_show_to_customer": show,
         "credit": credit_status(db, customer_id),
     }
 

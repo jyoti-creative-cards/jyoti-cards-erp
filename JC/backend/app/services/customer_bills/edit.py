@@ -238,6 +238,7 @@ def edit_customer_bill(
     packaging_charges: Optional[Decimal],
     additional_charges: Optional[list[dict]],
     narration: Optional[str],
+    show_to_customer: Optional[bool] = None,
     actor_type: str,
     actor_id: Optional[int],
     actor_name: str,
@@ -331,6 +332,9 @@ def edit_customer_bill(
         )
 
     bill.narration = narration
+    if show_to_customer is not None:
+        bill.narration_show_to_customer = bool(show_to_customer) and bool(narration)
+    bill.document_key = None
     from app.services.text_events import remember
 
     remember(db, kind="bill", subject=str(bill.id), body=narration, actor=actor_name)

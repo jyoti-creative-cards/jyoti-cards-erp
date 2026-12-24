@@ -276,10 +276,18 @@ def replace_placement_endpoint(
                 }
                 for ln in body.lines
             ],
-            customer_notes=staff_order_note(body.narration),
+            customer_notes=(
+                placement.customer_notes
+                if (placement.order_source or "").strip().lower() in {"app", "portal", "shop"}
+                else staff_order_note(body.narration)
+            ),
             customer_name=customer.business_name,
             allow_negative_stock=True,  # admin offline edit may oversell
         )
+        if (placement.order_source or "").strip().lower() in {"app", "portal", "shop"} and body.narration is not None:
+            from app.services.customer_selling.marking import set_order_marking
+
+            set_order_marking(order, body.narration)
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e)) from e
@@ -412,7 +420,10 @@ def confirm_customer_order(
     from app.services.customer_selling.marking import set_order_marking
 
     if body is not None and "marking" in body.model_fields_set:
-        set_order_marking(get_open_customer_order(db, customer_id, "received"), body.marking)
+        received = get_open_customer_order(db, customer_id, "received")
+        set_order_marking(received, body.marking)
+        if received is not None and body.show_to_customer is not None:
+            received.marking_show_to_customer = bool(body.show_to_customer) and bool(received.marking)
     customer = db.get(Customer, customer_id)
     if not customer or customer.deleted_at:
         raise HTTPException(404, "customer not found")
@@ -478,6 +489,10 @@ def update_customer_marking(
 
         for bill in bills:
             bill.narration = value
+            if body.show_to_customer is not None:
+                bill.narration_show_to_customer = bool(body.show_to_customer) and bool(value)
+            elif not value:
+                bill.narration_show_to_customer = False
             bill.document_key = None
             totals = dict(bill.totals_json or {})
             totals.pop("printed_narration", None)
@@ -485,7 +500,14 @@ def update_customer_marking(
             flag_modified(bill, "totals_json")
             remember(db, kind="bill", subject=str(bill.id), body=value or "", actor=auth.actor_name)
     else:
-        set_live_marking(db, customer_id, kind=body.kind, text=body.text, actor=auth.actor_name)
+        set_live_marking(
+            db,
+            customer_id,
+            kind=body.kind,
+            text=body.text,
+            actor=auth.actor_name,
+            show_to_customer=body.show_to_customer,
+        )
         remember(db, kind="order", subject=str(customer_id), body=body.text, actor=auth.actor_name)
     log_from_auth(
         db, auth, action="marking", entity_type="customer_order",

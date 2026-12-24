@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
+from sqlalchemy import JSON, Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -21,6 +21,8 @@ class CustomerBill(Base):
     bill_number: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     bill_series_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("jc_bill_series.id", ondelete="SET NULL"), nullable=True)
     narration: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    narration_show_to_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    source_placement_ids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     gst_enabled: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
     gst_rate_percent: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=0, server_default="0")
     discount_percent: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)

@@ -120,7 +120,8 @@ def party_bill_narration(db: Session, bill) -> str:
             .all()
         )
         markings = [(row.text, bool(row.show_to_party)) for row in rows]
-    return narration_for_party(bill.narration, markings)
+    staff = bill.narration if getattr(bill, "narration_show_to_customer", False) else None
+    return narration_for_party(staff, markings)
 
 
 def display_marking(db: Session, product: CatalogProduct | None) -> str | None:

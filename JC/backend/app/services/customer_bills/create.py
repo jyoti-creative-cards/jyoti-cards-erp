@@ -76,6 +76,7 @@ def process_customer_bill(
     placement_ids: Optional[list[int]] = None,
     on_commission_agent: Optional[bool] = None,
     confirm_duplicate: bool = True,
+    show_to_customer: bool = False,
 ) -> CustomerBill:
     ship_lines = [ln for ln in lines_in if int(ln.get("quantity_to_ship") or 0) > 0]
     if not ship_lines:
@@ -239,16 +240,33 @@ def process_customer_bill(
     from app.services.customer_selling.marking import clean_mark, live_order_marking
 
     carried_mark = None
+    live_order = None
+    from app.models.customer_order import CustomerOrder
+
+    live_order = (
+        db.query(CustomerOrder)
+        .filter(
+            CustomerOrder.customer_id == customer_id,
+            CustomerOrder.is_open.is_(True),
+            CustomerOrder.bucket.in_(["open", "received"]),
+        )
+        .order_by(CustomerOrder.bucket.asc())
+        .first()
+    )
     if not clean_mark(narration):
         carried_mark = live_order_marking(db, customer_id)
         if carried_mark:
             narration = carried_mark
+            if live_order is not None:
+                show_to_customer = bool(getattr(live_order, "marking_show_to_customer", False))
     bill = CustomerBill(
         customer_id=customer_id,
         placement_id=placement.id,
         bill_number=bill_number,
         bill_series_id=bill_series_id,
         narration=narration,
+        narration_show_to_customer=bool(show_to_customer) and bool(clean_mark(narration)),
+        source_placement_ids=selected_ids or None,
         gst_enabled=gst_enabled,
         gst_rate_percent=gst_rate_percent,
         discount_percent=overall_discount_percent,

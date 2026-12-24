@@ -174,6 +174,7 @@ const OrderDeskLogic = (() => {
       gst_enabled: !!s.gstEnabled,
       gst_rate_percent: Number(s.gstRate) || 18,
       narration: String(s.narration || "").trim() || null,
+      show_to_customer: !!s.showToCustomer,
       additional_charges: extra,
       catalogs,
       force_credit_override: !!s.forceCreditOverride,

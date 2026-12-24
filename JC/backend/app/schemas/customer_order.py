@@ -100,6 +100,8 @@ class CustomerOrderSummary(BaseModel):
     narration: Optional[str] = None
     marking: Optional[str] = None
     customer_marking: Optional[str] = None
+    customer_markings: List[str] = []
+    marking_show_to_customer: bool = False
     markings: List[str] = []
     search_text: str = ""
     prices: List[str] = []
@@ -132,6 +134,8 @@ class CustomerBillOut(BaseModel):
     bill_number: str
     grand_total: str
     narration: Optional[str] = None
+    narration_show_to_customer: bool = False
+    customer_markings: List[str] = []
     customer_id: int = 0
     gst_enabled: bool = False
     gst_rate_percent: str = "0"
@@ -185,10 +189,12 @@ class TileMarkIn(BaseModel):
     kind: str = "marking"
     text: str = ""
     bill_ids: List[int] = []
+    show_to_customer: Optional[bool] = None
 
 
 class ConfirmIn(BaseModel):
     marking: Optional[str] = None
+    show_to_customer: Optional[bool] = None
 
 
 class CancelRequest(BaseModel):
@@ -234,6 +240,7 @@ class ProcessBillIn(BaseModel):
     additional_charges: List[AdditionalChargeIn] = []
     bill_series_id: int
     narration: Optional[str] = None
+    show_to_customer: bool = False
     force_credit_override: bool = False
     bill_date: Optional[date] = None  # backdate; default = today
     on_commission_agent: Optional[bool] = None
@@ -263,6 +270,7 @@ class EditBillIn(BaseModel):
     packaging_charges: Optional[str] = None
     additional_charges: List[AdditionalChargeIn] = []
     narration: Optional[str] = None
+    show_to_customer: Optional[bool] = None
     bill_date: Optional[date] = None
     force_credit_override: bool = False
 
@@ -308,6 +316,8 @@ class ProcessContextOut(BaseModel):
     default_narration: str = ""
     latest_marking: str = ""
     customer_marking: Optional[str] = None
+    customer_markings: List[str] = []
+    marking_show_to_customer: bool = False
     credit: Optional[dict] = None
     party_number: Optional[int] = None
     marker_1: Optional[str] = None

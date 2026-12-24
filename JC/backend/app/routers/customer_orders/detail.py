@@ -18,6 +18,7 @@ from app.models.customer import Customer
 from app.models.commission_agent import CommissionAgent
 from app.models.customer_bill import CustomerBill, CustomerBillLine
 from app.models.customer_order import CustomerOpenLine, CustomerOrder, CustomerOrderLine, CustomerOrderPlacement
+from app.services.customer_selling.marking import notes_for_bill
 from app.schemas.customer_order import (
     CancelRequest,
     EditBillIn,
@@ -190,6 +191,8 @@ def serialize_customer_bill(
         bill_number=bill.bill_number,
         grand_total=format(bill.grand_total, "f"),
         narration=bill.narration,
+        narration_show_to_customer=bool(getattr(bill, "narration_show_to_customer", False)),
+        customer_markings=notes_for_bill(db, bill),
         customer_id=bill.customer_id,
         gst_enabled=bool(bill.gst_enabled),
         gst_rate_percent=format(bill.gst_rate_percent or 0, "f"),

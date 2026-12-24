@@ -543,6 +543,7 @@ const CustomerOrders = (() => {
       text = (row && row.marking) || "";
     }
     if (!text && typeof OrderDesk !== "undefined" && OrderDesk.markingFor) text = OrderDesk.markingFor(cid, bills) || "";
+    if (typeof OrderDesk !== "undefined" && OrderDesk.markingFor && !text) text = "";
     const kind = billList.length === 1 ? "bill" : "order";
     const subject = billList.length === 1 ? String(billList[0]) : String(cid);
     let rows = [];
@@ -558,7 +559,7 @@ const CustomerOrders = (() => {
         });
       } catch (e) { /* the bill history still shows */ }
     }
-    if (!text) {
+    if (!text && typeof OrderDesk === "undefined") {
       const latest = rows.find(r => String(r.body || "").trim());
       if (latest) text = latest.body;
     }

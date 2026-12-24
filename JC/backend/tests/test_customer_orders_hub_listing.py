@@ -238,9 +238,10 @@ def test_portal_words_are_the_customer_marking(db):
     )
     db.commit()
     rows = list_customer_orders(bucket="received", day="all", db=db, auth=AUTH)
-    assert rows[0].marking == "Dispatch after 2 days"
-    assert not rows[0].customer_marking
-    assert rows[0].markings == ["Dispatch after 2 days"]
+    assert rows[0].customer_marking == "Dispatch after 2 days"
+    assert rows[0].customer_markings == ["Dispatch after 2 days"]
+    assert not rows[0].marking
+    assert rows[0].markings == []
 
 
 def test_product_mark_stays_off_the_order_tile(db):

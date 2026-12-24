@@ -587,15 +587,18 @@ def stored_bill_pdf(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("customer_orders.read")),
 ):
-    """The saved bill file. Does not draw a new PDF."""
+    """The saved bill file. Redraws it when the printed marking is out of date."""
     from urllib.parse import quote
 
     from fastapi.responses import Response
 
+    from app.services.doc_jobs import bill_pdf_bytes
+
     bill = db.get(CustomerBill, bill_id)
-    if not bill or not bill.document_key:
+    if not bill:
         raise HTTPException(404, "saved bill is not ready")
-    data = download_bytes(bill.document_key)
+    data = bill_pdf_bytes(db, bill.id)
+    db.refresh(bill)
     if not data:
         raise HTTPException(404, "saved bill is not ready")
     customer = db.get(Customer, bill.customer_id)

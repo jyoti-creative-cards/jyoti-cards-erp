@@ -92,7 +92,7 @@ def get_bill_document(
     bill = db.get(CustomerBill, bill_id)
     if not bill or bill.customer_id != customer.id:
         raise HTTPException(404, "bill not found")
-    if storage_configured() and not bill.document_key:
+    if storage_configured():
         try:
             from app.services.doc_jobs import bill_pdf_bytes
             bill_pdf_bytes(db, bill.id)

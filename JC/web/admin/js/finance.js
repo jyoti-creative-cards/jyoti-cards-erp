@@ -1804,8 +1804,8 @@ const Finance = (() => {
         title: name,
         meta: "Clear",
         pillHtml: HubUI.pill("OK", "muted"),
-        primaryLabel: "Open",
-        primaryOnclick: openFn,
+        primaryLabel: cta || "Pay",
+        primaryOnclick: settleFn || openFn,
         rowOnclick: openFn,
         canWrite: true,
       });
@@ -2063,7 +2063,7 @@ const Finance = (() => {
     refreshChipCounts();
     renderHubChrome();
     let list = rankParties(vendors, "vendor_label");
-    if (!showSettled && !hubSearch.trim()) list = list.filter(v => Number(v.outstanding) > 0);
+    if (!showSettled && !hubSearch.trim()) list = list.filter(v => Number(v.outstanding) !== 0);
     const dueVendors = vendors.filter(v => Number(v.outstanding) > 0);
     const barVendors = hubSearch.trim() ? list.filter(v => Number(v.outstanding) > 0) : dueVendors;
     const totalOut = dueVendors.reduce((s, v) => s + (Number(v.outstanding) || 0), 0);
@@ -2151,7 +2151,7 @@ const Finance = (() => {
         title: apDetail.vendor_label,
         sub: `Pay vendors · ${outstanding > 0 ? `${fmtPrice(outstanding)} due` : "Clear"}`,
         actionsHtml: `
-            ${outstanding > 0 && (ctx.isAdmin?.() || ctx.can?.("ap.write")) ? `<button class="btn btn-primary" onclick="Finance.openSettle()">Pay</button>` : ""}
+            ${(ctx.isAdmin?.() || ctx.can?.("ap.write")) ? `<button class="btn btn-primary" onclick="Finance.openSettle()">Pay</button>` : ""}
             <button class="btn btn-secondary" onclick="Finance.shareApStatement()">Print / PDF / WA</button>
             ${ctx.isAdmin?.() ? `<button class="btn btn-secondary" onclick="Finance.setApOpeningBalance()">Set opening</button>` : ""}
             ${typeof Vendors !== "undefined" ? `<button class="btn btn-secondary" onclick="App.showView('people');Vendors.openDetail(${currentVendor})">Open vendor</button>` : ""}`,
@@ -2416,7 +2416,7 @@ const Finance = (() => {
     const due = Number(apDetail?.outstanding) || 0;
     const amount = parseFloat(document.getElementById("settle-amount")?.value || "0");
     const hint = document.getElementById("settle-over-hint");
-    if (hint) hint.classList.toggle("hidden", !(due > 0 && amount > due));
+    if (hint) hint.classList.toggle("hidden", !(amount > 0 && amount > due));
   }
 
   function setSettleFile(file) {

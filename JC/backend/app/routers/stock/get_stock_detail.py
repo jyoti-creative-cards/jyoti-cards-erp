@@ -39,6 +39,8 @@ from app.schemas.stock import (
     VendorReceiveCreate,
     OfflineVendorReceiptCreate,
     VoidIn,
+    BuyingPriceUpdate,
+    ReceiptUpliftIn,
 )
 from app.services.cost_visibility import can_see_cost, hide_cost
 from app.services.pricing import coerce_selling_price, effective_selling_price
@@ -56,9 +58,13 @@ from app.services.document_present import present
 from app.services.receipt_edit import update_vendor_receipt
 from app.services.vendor_receive_bill import (
     bill_receipt,
+    live_buy_price,
     preview_bill_deviations,
+    receipt_uplift_pct,
     receive_vendor_goods,
+    update_product_buying_price,
 )
+from app.services.vendor_billing_math import apply_overall_uplift, compute_bill_totals
 from app.services.storage import bill_key, presigned_url, presigned_urls, storage_configured, upload_bytes, vendor_folder_slug
 from app.services.void_service import void_receipt
 
@@ -326,15 +332,18 @@ def get_receipt_for_bill(
 
     rlines = db.query(StockReceiptLine).filter(StockReceiptLine.receipt_id == receipt_id).all()
     lines: list[ReceiptLineForBill] = []
+    goods_total = Decimal("0")
     for ln in rlines:
         prod = db.get(CatalogProduct, ln.catalog_product_id)
+        buy = live_buy_price(ln, prod)
+        goods_total += Decimal(int(ln.quantity_received or 0)) * buy
         lines.append(ReceiptLineForBill(
             catalog_product_id=ln.catalog_product_id,
             our_product_id=prod.our_product_id if prod else ln.our_product_id,
             vendor_product_id=prod.vendor_product_id if prod else None,
             year_group=prod.year_group if prod else None,
             quantity_received=ln.quantity_received,
-            buying_price=hide_cost(format(ln.buying_price, "f"), auth),
+            buying_price=hide_cost(format(buy, "f"), auth),
             unit=prod.unit if prod else None,
             image_urls=presigned_urls(prod.image_keys or []) if prod else [],
         ))
@@ -349,13 +358,54 @@ def get_receipt_for_bill(
         "gst_rate_pct": format(vendor.gst_rate_pct, "f"),
         "billing_notes": vendor.billing_notes,
     }
+    uplift_pct = receipt_uplift_pct(receipt)
+    expected_goods = apply_overall_uplift(goods_total, uplift_pct)
+    bill_total, extra_cash = compute_bill_totals(
+        total_actual_value=expected_goods,
+        billing_pct=vendor.billing_pct,
+        additional_charge=vendor.additional_charge,
+        discount_pct=vendor.discount_pct,
+        gst_included=vendor.gst_included,
+        gst_rate_pct=vendor.gst_rate_pct,
+        cash_discount_equals_gst=vendor.cash_discount_equals_gst,
+    )
     return ReceiptForBillDetail(
         receipt_id=receipt.id, vendor_id=vendor.id, vendor_label=label, vendor_alias=vendor.alias,
         order_receipt_number=receipt.order_receipt_number,
-        expected_bill_amount=format(receipt.expected_bill_amount, "f") if receipt.expected_bill_amount is not None else None,
-        expected_extra_cash=format(receipt.expected_extra_cash, "f") if receipt.expected_extra_cash is not None else None,
+        expected_bill_amount=format(bill_total, "f"),
+        expected_extra_cash=format(extra_cash, "f") if vendor.billing_pct < 100 else None,
         billing_terms=billing_terms, lines=lines,
+        overall_uplift_pct=format(uplift_pct, "f") if uplift_pct else None,
     )
+
+
+@router.patch("/products/{catalog_product_id}/buying-price")
+def update_buying_price(
+    catalog_product_id: int,
+    body: BuyingPriceUpdate,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("vendor_orders.write")),
+) -> dict:
+    if not can_see_cost(auth):
+        raise HTTPException(403, "cost visibility required")
+    row = update_product_buying_price(db, auth, catalog_product_id, body.buying_price)
+    return {"ok": True, "catalog_product_id": row.id, "buying_price": format(row.buying_price, "f")}
+
+
+@router.patch("/receipts/{receipt_id}/uplift")
+def save_receipt_uplift(
+    receipt_id: int,
+    body: ReceiptUpliftIn,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("vendor_orders.write")),
+) -> dict:
+    receipt = db.get(StockReceipt, receipt_id)
+    if not receipt or receipt.deleted_at or receipt.bill_status != "pending_bill":
+        raise HTTPException(404, "receipt not open for billing")
+    pct = receipt_uplift_pct(receipt, body.overall_uplift_pct)
+    receipt.overall_uplift_pct = pct
+    db.commit()
+    return {"ok": True, "overall_uplift_pct": format(pct, "f")}
 
 @router.post("/products/{catalog_product_id}/adjust", response_model=StockProductSummary, dependencies=[Depends(require_admin)])
 def adjust_stock(

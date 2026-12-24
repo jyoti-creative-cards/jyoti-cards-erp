@@ -14,6 +14,10 @@ def db():
         pytest.skip("No DATABASE_URL / .env")
     # Ensure cwd so pydantic Settings finds .env
     os.chdir(Path(__file__).resolve().parents[1])
+    from app.config import get_settings
+    url = (os.getenv("DATABASE_URL") or get_settings().database_url or "").strip().lower()
+    if url.startswith("sqlite"):
+        pytest.skip("Live dues check needs Postgres")
     from app.db.session import SessionLocal, init_db
 
     init_db()

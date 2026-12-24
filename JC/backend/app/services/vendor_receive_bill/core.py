@@ -22,11 +22,71 @@ from app.services.document_present import freeze_card
 from app.services.open_lines import reduce_from_open
 from app.services import response_cache
 from app.services.stock_receipt import add_stock, get_open_order
+from app.services.history import record_price_change
+from app.services.pricing import coerce_selling_price
 from app.services.vendor_billing_math import (
     amount_deviation_debit_note,
+    apply_overall_uplift,
     compute_bill_totals,
     line_value_deviation_debit_note,
 )
+
+
+def live_buy_price(ln: StockReceiptLine, prod: CatalogProduct | None) -> Decimal:
+    if prod is not None and prod.buying_price is not None:
+        return Decimal(str(prod.buying_price))
+    return Decimal(str(ln.buying_price or 0))
+
+
+def receipt_uplift_pct(receipt: StockReceipt, override: Decimal | None = None) -> Decimal:
+    raw = override if override is not None else receipt.overall_uplift_pct
+    pct = Decimal(str(raw or 0)).quantize(Decimal("0.01"))
+    if pct < 0:
+        raise HTTPException(400, "overall percent cannot be negative")
+    return pct
+
+
+def update_product_buying_price(db: Session, auth: AuthContext, catalog_product_id: int, buying_price: Decimal) -> CatalogProduct:
+    row = db.get(CatalogProduct, catalog_product_id)
+    if not row or not row.is_active or row.deleted_at:
+        raise HTTPException(404, "product not found")
+    new_price = Decimal(str(buying_price)).quantize(Decimal("0.01"))
+    if new_price <= 0:
+        raise HTTPException(400, "purchase rate must be greater than zero")
+    old_buy = row.buying_price
+    old_sell = row.selling_price
+    old_started = row.created_at.date() if row.created_at else None
+    row.buying_price = new_price
+    coerced = coerce_selling_price(row.buying_price, row.selling_price)
+    if coerced != row.selling_price:
+        row.selling_price = coerced
+    if Decimal(str(old_buy or 0)).quantize(Decimal("0.01")) != new_price:
+        record_price_change(
+            db, "catalog_product", row.id, row.buying_price, row.selling_price,
+            previous=(old_buy or Decimal("0"), old_sell, old_started),
+        )
+    pending_ids = [
+        r.id for r in db.query(StockReceipt.id).filter(
+            StockReceipt.bill_status == "pending_bill",
+            StockReceipt.deleted_at.is_(None),
+        ).all()
+    ]
+    if pending_ids:
+        db.query(StockReceiptLine).filter(
+            StockReceiptLine.catalog_product_id == catalog_product_id,
+            StockReceiptLine.receipt_id.in_(pending_ids),
+        ).update({StockReceiptLine.buying_price: new_price}, synchronize_session=False)
+    log_from_auth(
+        db, auth, action="update", entity_type="catalog",
+        entity_id=row.id, entity_label=row.our_product_id,
+        detail=f"purchase rate {old_buy} → {new_price}",
+    )
+    db.commit()
+    response_cache.invalidate("stock:")
+    response_cache.invalidate("catalog:")
+    response_cache.invalidate("shop:")
+    db.refresh(row)
+    return row
 
 
 def _vendor_label(db: Session, vendor: Vendor) -> str:
@@ -286,16 +346,24 @@ def bill_receipt(db: Session, auth: AuthContext, receipt_id: int, body: VendorBi
         for ln_in in (body.lines or []) if ln_in.billed_amount is not None
     }
 
+    products = {
+        p.id: p
+        for p in db.query(CatalogProduct).filter(
+            CatalogProduct.id.in_([ln.catalog_product_id for ln in lines])
+        ).all()
+    } if lines else {}
     normalized: list[tuple[StockReceiptLine, int, Decimal]] = []
     for ln in lines:
         bq = billed_qty_in.get(ln.catalog_product_id)
         bq = int(bq) if bq is not None else int(ln.quantity_received or 0)
         if bq < 0:
             raise HTTPException(400, f"billed qty for {ln.our_product_id} cannot be negative")
+        live_price = live_buy_price(ln, products.get(ln.catalog_product_id))
+        ln.buying_price = live_price
         # Raw (pre-billing_pct) line value — defaults to qty x our catalog rate, but the
         # vendor's actual paper-bill rate/amount can override it per line.
         raw_amt = billed_amt_in.get(ln.catalog_product_id)
-        raw_amt = raw_amt if raw_amt is not None else (ln.buying_price * bq)
+        raw_amt = raw_amt if raw_amt is not None else (live_price * bq)
         normalized.append((ln, bq, raw_amt))
     if not any(bq > 0 for _, bq, _ in normalized):
         raise HTTPException(400, "enter billed quantity on at least one row")
@@ -318,7 +386,12 @@ def bill_receipt(db: Session, auth: AuthContext, receipt_id: int, body: VendorBi
     if not (Decimal("0") <= gst_rate_pct <= Decimal("100")):
         raise HTTPException(400, "GST % override must be between 0 and 100")
 
-    total_actual_value = sum((raw_amt for _, _, raw_amt in normalized), Decimal("0"))
+    uplift_pct = receipt_uplift_pct(receipt, body.overall_uplift_pct)
+    receipt.overall_uplift_pct = uplift_pct
+    total_actual_value = apply_overall_uplift(
+        sum((raw_amt for _, _, raw_amt in normalized), Decimal("0")),
+        uplift_pct,
+    )
     bill_total, extra_cash = compute_bill_totals(
         total_actual_value=total_actual_value,
         billing_pct=billing_pct, additional_charge=vendor.additional_charge,
@@ -402,6 +475,7 @@ def preview_bill_deviations(
     billed_amount_by_pid: dict[int, Decimal] | None = None,
     billing_pct: Decimal | None = None,
     gst_rate_pct: Decimal | None = None,
+    overall_uplift_pct: Decimal | None = None,
 ) -> dict:
     """Returns expected totals + suggested (unsaved) debit notes for the bill-review UI.
 
@@ -417,24 +491,25 @@ def preview_bill_deviations(
     suggestions = []
     total_actual_value = Decimal("0")
     for ln in lines:
+        prod = products.get(ln.catalog_product_id)
+        buy = live_buy_price(ln, prod)
         bq = billed_qty_by_pid.get(ln.catalog_product_id, int(ln.quantity_received or 0))
         raw_amt = billed_amount_by_pid.get(ln.catalog_product_id)
-        raw_amt = raw_amt if raw_amt is not None else (ln.buying_price * bq)
+        raw_amt = raw_amt if raw_amt is not None else (buy * bq)
         total_actual_value += raw_amt
         dn = line_value_deviation_debit_note(
             billed_amount=raw_amt, received_qty=int(ln.quantity_received or 0),
-            buying_price=ln.buying_price, billing_pct=billing_pct,
+            buying_price=buy, billing_pct=billing_pct,
         )
         if dn:
-            prod = products.get(ln.catalog_product_id)
-            expected_raw = Decimal(int(ln.quantity_received or 0)) * (ln.buying_price or Decimal("0"))
-            if bq != int(ln.quantity_received or 0) and raw_amt == (ln.buying_price * bq):
+            expected_raw = Decimal(int(ln.quantity_received or 0)) * buy
+            if bq != int(ln.quantity_received or 0) and raw_amt == (buy * bq):
                 reason = f"billed qty {bq} vs received {ln.quantity_received}"
             elif raw_amt != expected_raw:
                 reason = f"billed amount ₹{raw_amt} vs expected ₹{expected_raw} (qty {bq})"
             else:
                 reason = f"billed {bq} vs received {ln.quantity_received}"
-            # Debit note is always at the full item price (₹{ln.buying_price}/unit here),
+            # Debit note is always at the full item price (₹{buy}/unit here),
             # never scaled by the vendor's billing % — that setting only splits the value
             # between the paper invoice and untaxed "extra cash" for tax purposes, it
             # doesn't make a missing/extra unit worth less.
@@ -442,9 +517,10 @@ def preview_bill_deviations(
                 "note_type": "value", "direction": dn["direction"], "amount": str(abs(dn["amount"])),
                 "catalog_product_id": ln.catalog_product_id, "our_product_id": ln.our_product_id,
                 "vendor_product_id": prod.vendor_product_id if prod else None,
-                "notes": f"Auto: {reason} for {ln.our_product_id} (at full price ₹{ln.buying_price}/unit — billing % doesn't reduce this)",
+                "notes": f"Auto: {reason} for {ln.our_product_id} (at full price ₹{buy}/unit — billing % doesn't reduce this)",
                 "source": "auto",
             })
+    total_actual_value = apply_overall_uplift(total_actual_value, overall_uplift_pct)
     bill_total, extra_cash = compute_bill_totals(
         total_actual_value=total_actual_value, billing_pct=billing_pct,
         additional_charge=vendor.additional_charge, discount_pct=vendor.discount_pct,

@@ -152,11 +152,13 @@ def test_ar_record_payment_over_due_becomes_credit(db):
 
 
 def test_ap_settle_zero_outstanding_still_400(db):
+    """A vendor with no due can still be paid. The extra sits as credit."""
+    from app.services.ap_ledger import vendor_ap_totals
+
     v = _vendor(db)
     body = ApSettlementIn(amount=Decimal("10.00"), payment_ref="NEFT-1")
-    with pytest.raises(HTTPException) as ei:
-        settle_vendor_ap(v.id, body, db, AUTH)
-    assert ei.value.status_code == 400
+    settle_vendor_ap(v.id, body, db, AUTH)
+    assert vendor_ap_totals(db, v.id)["outstanding"] == Decimal("-10.00")
 
 
 def test_ar_settle_non_positive_amount_rejected():

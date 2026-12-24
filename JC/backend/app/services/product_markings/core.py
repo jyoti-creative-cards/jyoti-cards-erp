@@ -442,6 +442,16 @@ def rename_marking(db: Session, old: str, new: str) -> int:
         .all()
     )
     product_ids = {row.catalog_product_id for row in rows}
+    for product in db.query(CatalogProduct).filter(CatalogProduct.marking == source).all():
+        if product.id not in product_ids:
+            db.add(ProductMarking(
+                catalog_product_id=product.id,
+                text=target,
+                show_to_party=False,
+                starts_on=today_ist(),
+                ends_on=OPEN_END,
+            ))
+        product_ids.add(product.id)
     for row in rows:
         row.text = target
     db.flush()
@@ -450,4 +460,4 @@ def rename_marking(db: Session, old: str, new: str) -> int:
         if product:
             refresh_product_marking(db, product)
     db.commit()
-    return len(rows)
+    return len(product_ids)

@@ -857,8 +857,8 @@ def list_customer_orders(
             if dated:
                 display = max(dated)
             else:
-                display = max(created) if created else None
-            newest = max(created) if created else None
+                display = max(created, key=lambda value: value if value.tzinfo else value.replace(tzinfo=timezone.utc)) if created else None
+            newest = max(created, key=lambda value: value if value.tzinfo else value.replace(tzinfo=timezone.utc)) if created else None
             bill_rows.append((cid, bills, display or today_ist(), newest))
         bill_rows.sort(key=lambda row: _sort_business_date(row[3] or row[2]), reverse=True)
         # Batch the customer-name lookup — was one query PER customer (N+1), which

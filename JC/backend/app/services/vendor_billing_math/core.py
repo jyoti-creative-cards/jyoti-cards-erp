@@ -7,6 +7,14 @@ _CENTS = Decimal("0.01")
 _HUNDRED = Decimal("100")
 
 
+def apply_overall_uplift(amount: Decimal, uplift_pct: Decimal | None) -> Decimal:
+    """Raise a goods total by a bill-only percent. 5 means +5%. Empty/0 leaves it."""
+    pct = Decimal(str(uplift_pct or 0))
+    if pct == 0:
+        return Decimal(amount).quantize(_CENTS)
+    return (Decimal(amount) * (_HUNDRED + pct) / _HUNDRED).quantize(_CENTS)
+
+
 def compute_bill_totals(
     *,
     total_actual_value: Decimal,

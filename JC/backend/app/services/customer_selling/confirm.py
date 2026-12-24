@@ -72,9 +72,6 @@ def confirm_received_order(db: Session, customer_id: int) -> bool:
         from app.services.customer_selling.marking import carry_marks, clean_mark
 
         carry_marks(received, open_order)
-        if not clean_mark(received.marking):
-            open_order.marking = None
-            open_order.marking_show_to_customer = False
         # Re-parent placements to the existing open order
         for p in placements:
             p.customer_order_id = open_order.id

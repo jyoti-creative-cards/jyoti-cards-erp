@@ -1230,6 +1230,10 @@ def test_expense_edit_updates_row_in_place(db):
 
     old_day = date.today() - timedelta(days=5)
     new_day = date.today() - timedelta(days=1)
+    from app.models.payment_mode import PaymentMode
+    mode = PaymentMode(name="Cash", is_active=True)
+    db.add(mode)
+    db.flush()
     created = create_expense(
         ExpenseIn(
             expense_date=old_day,
@@ -1237,6 +1241,7 @@ def test_expense_edit_updates_row_in_place(db):
             description="typo",
             amount=Decimal("100.00"),
             reference="R1",
+            payment_mode_id=mode.id,
         ),
         db,
         AUTH,
@@ -1249,6 +1254,7 @@ def test_expense_edit_updates_row_in_place(db):
             description="fixed",
             amount=Decimal("40.00"),
             reference="R2",
+            payment_mode_id=mode.id,
         ),
         db,
         AUTH,
@@ -1267,6 +1273,10 @@ def test_expense_list_returns_present_display_fields(db):
     from app.routers.expenses import ExpenseIn, create_expense, list_expenses
 
     day = date.today() - timedelta(days=3)
+    from app.models.payment_mode import PaymentMode
+    mode = PaymentMode(name="Cash", is_active=True)
+    db.add(mode)
+    db.flush()
     create_expense(
         ExpenseIn(
             expense_date=day,
@@ -1274,6 +1284,7 @@ def test_expense_list_returns_present_display_fields(db):
             description="shop",
             amount=Decimal("12.00"),
             reference=None,
+            payment_mode_id=mode.id,
         ),
         db,
         AUTH,

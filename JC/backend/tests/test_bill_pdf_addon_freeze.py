@@ -104,6 +104,7 @@ def test_print_reads_the_stored_pdf(db, monkeypatch):
     totals["header_narration"] = 1
     totals["printed_narration"] = "BOOK TRANSPORT KAL"
     totals["grand_total"] = "0.00"
+    totals["pay_qr_rev"] = 3
     bill.totals_json = totals
     db.commit()
     calls = {"n": 0}

@@ -1,8 +1,26 @@
 from decimal import Decimal
 from app.services.vendor_billing_math import (
     compute_bill_totals, qty_deviation_debit_note, amount_deviation_debit_note,
-    line_value_deviation_debit_note,
+    line_value_deviation_debit_note, apply_overall_uplift,
 )
+
+def test_overall_uplift_five_percent_on_7950():
+    assert apply_overall_uplift(Decimal("7950"), Decimal("5")) == Decimal("8347.50")
+    assert apply_overall_uplift(Decimal("7950"), Decimal("0")) == Decimal("7950.00")
+    assert apply_overall_uplift(Decimal("7950"), None) == Decimal("7950.00")
+
+
+def test_uplift_then_half_billing_uses_increased_goods():
+    goods = apply_overall_uplift(Decimal("7950"), Decimal("5"))
+    bill_total, extra_cash = compute_bill_totals(
+        total_actual_value=goods, billing_pct=Decimal("50"),
+        additional_charge=Decimal("0"), discount_pct=Decimal("0"),
+        gst_included=False, gst_rate_pct=Decimal("0"),
+    )
+    assert goods == Decimal("8347.50")
+    assert bill_total == Decimal("4173.75")
+    assert extra_cash == Decimal("4173.75")
+
 
 def test_100pct_no_discount_with_gst():
     # Singhal-style: 100 units @ 10 = 1000 actual value, 0 discount, 0 charge, 18% gst

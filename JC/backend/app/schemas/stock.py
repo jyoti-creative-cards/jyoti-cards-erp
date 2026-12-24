@@ -176,6 +176,16 @@ class VendorBillIn(BaseModel):
     # One-off GST % for THIS bill only (vendor's paper bill sometimes states a different
     # GST rate). None = use the vendor profile's gst_rate_pct. Never mutates the vendor.
     gst_rate_pct_override: Optional[Decimal] = Field(None, ge=0, le=100)
+    # Bill-only goods uplift. 5 means +5% on this receipt. None = keep stored value / 0.
+    overall_uplift_pct: Optional[Decimal] = Field(None, ge=0)
+
+
+class BuyingPriceUpdate(BaseModel):
+    buying_price: Decimal = Field(..., gt=0)
+
+
+class ReceiptUpliftIn(BaseModel):
+    overall_uplift_pct: Decimal = Field(..., ge=0)
 
 
 class VendorReceiveCreate(BaseModel):
@@ -252,6 +262,7 @@ class ReceiptForBillDetail(BaseModel):
     expected_extra_cash: Optional[str] = None
     billing_terms: dict
     lines: List[ReceiptLineForBill] = []
+    overall_uplift_pct: Optional[str] = None
 
 
 class BillPreviewIn(BaseModel):
@@ -259,6 +270,7 @@ class BillPreviewIn(BaseModel):
     lines: List[VendorBillLineIn] = []
     billing_pct_override: Optional[Decimal] = Field(None, gt=0, le=100)
     gst_rate_pct_override: Optional[Decimal] = Field(None, ge=0, le=100)
+    overall_uplift_pct: Optional[Decimal] = Field(None, ge=0)
 
 
 class BillPreviewOut(BaseModel):

@@ -13,7 +13,7 @@ const Stock = (() => {
   let billFile = null;
   let billFileKey = null;
   let pendingDebitNotes = [];
-  let receiptMeta = { billNumber: "", orderReceiptNumber: "", additionalCharges: "", totalBilledAmount: "", billingPct: "", gstPct: "", notes: "", eventDate: "" };
+  let receiptMeta = { billNumber: "", orderReceiptNumber: "", additionalCharges: "", totalBilledAmount: "", billingPct: "", gstPct: "", notes: "", eventDate: "", overallUpliftPct: "" };
   let wizardReceiptId = null; // selected pending-bill receipt (bill_received mode)
   let wizardPendingBillList = null; // { vendor_id, vendor_label, receipts } from /stock/vendor-order/{id}/received
   let billingTerms = null; // vendor's typed billing terms, loaded with the chosen receipt
@@ -269,7 +269,7 @@ const Stock = (() => {
     wizardPendingBillList = null;
     billingTerms = null;
     billPreview = null;
-    receiptMeta = { billNumber: "", orderReceiptNumber: "", additionalCharges: "", totalBilledAmount: "", billingPct: "", gstPct: "", notes: "", eventDate: localToday() };
+    receiptMeta = { billNumber: "", orderReceiptNumber: "", additionalCharges: "", totalBilledAmount: "", billingPct: "", gstPct: "", notes: "", eventDate: localToday(), overallUpliftPct: "" };
     document.getElementById("stock-wizard")?.classList.remove("hidden");
     document.querySelector("#stock-wizard .modal-header h3").textContent = "Bill Order";
     await renderWizard();
@@ -432,6 +432,8 @@ const Stock = (() => {
     if (pending) pending.textContent = String(wizardQtySum("quantity_ordered"));
     const amt = document.getElementById("stock-tfoot-amount");
     if (amt) amt.textContent = fmtPrice(wizardQtySum("billed_amount"));
+    const upliftAmt = document.getElementById("stock-uplift-amount");
+    if (upliftAmt) upliftAmt.textContent = fmtPrice(increasedGoodsAmount());
   }
   function receivedLines() {
     return wizardLines.filter(l => (l.quantity_received || 0) > 0);
@@ -487,6 +489,7 @@ const Stock = (() => {
       receiptMeta.totalBilledAmount = detail.expected_bill_amount || "";
       receiptMeta.billingPct = billingTerms ? String(Number(billingTerms.billing_pct)) : "";
       receiptMeta.gstPct = billingTerms ? String(Number(billingTerms.gst_rate_pct)) : "";
+      receiptMeta.overallUpliftPct = detail.overall_uplift_pct ? String(Number(detail.overall_uplift_pct)) : "";
       billPreview = null;
       pendingDebitNotes = [];
     } catch (e) {
@@ -511,6 +514,39 @@ const Stock = (() => {
     const pct = parseFloat(receiptMeta.gstPct);
     return (pct >= 0 && pct <= 100) ? { gst_rate_pct_override: pct } : {};
   }
+  function overallUpliftPayload() {
+    const raw = String(receiptMeta.overallUpliftPct ?? "").trim();
+    if (raw === "") return { overall_uplift_pct: 0 };
+    const pct = parseFloat(raw);
+    return (Number.isFinite(pct) && pct >= 0) ? { overall_uplift_pct: pct } : { overall_uplift_pct: 0 };
+  }
+  function goodsTotalAmount() {
+    return wizardLines.reduce((s, l) => {
+      const priceKnown = Number.isFinite(Number(l.buying_price));
+      if (!priceKnown) return s + (Number(l.billed_amount) || 0);
+      return s + (Number(l.quantity_received) || 0) * Number(l.buying_price);
+    }, 0);
+  }
+  function increasedGoodsAmount() {
+    const goods = goodsTotalAmount();
+    const pct = parseFloat(receiptMeta.overallUpliftPct);
+    if (!Number.isFinite(pct) || pct <= 0) return goods;
+    return goods * (1 + pct / 100);
+  }
+  function renderOverallUpliftCard() {
+    const goods = goodsTotalAmount();
+    const increased = increasedGoodsAmount();
+    const pct = String(receiptMeta.overallUpliftPct ?? "");
+    return `
+      <div class="stock-bill-card" style="margin-bottom:12px;">
+        <label class="label">Increase overall amount by
+          <input type="number" min="0" step="0.01" class="input" id="stock-overall-uplift" value="${ctx.esc(pct)}" style="width:90px;display:inline-block;margin:0 6px;" oninput="Stock.setOverallUplift(this.value)" />
+          %
+        </label>
+        <p style="margin:8px 0 0;font-size:13px;">Increased amount: <strong id="stock-uplift-amount">${fmtPrice(increased)}</strong>
+          <span style="color:var(--muted);"> (goods ${fmtPrice(goods)})</span></p>
+      </div>`;
+  }
   async function refreshBillPreview() {
     const total = parseFloat(receiptMeta.totalBilledAmount) || 0;
     try {
@@ -525,6 +561,7 @@ const Stock = (() => {
           })),
           ...billingPctOverridePayload(),
           ...gstPctOverridePayload(),
+          ...overallUpliftPayload(),
         }),
       }, 0);
       billPreview = preview;
@@ -1121,7 +1158,7 @@ const Stock = (() => {
                 <td>${thumb(img)}</td>
                 <td><strong>${ctx.esc(productIdLabel(l))}</strong>${diffBadge}</td>
                 <td style="text-align:right;color:var(--muted);">${l.quantity_received || 0}</td>
-                <td style="text-align:right;">${fmtPrice(l.buying_price)}</td>
+                <td style="text-align:right;white-space:nowrap;">${fmtPrice(l.buying_price)}${l._priceHidden ? "" : ` <button type="button" class="btn btn-ghost btn-sm" onclick="Stock.openRateEdit(${i})">Edit</button>`}</td>
                 <td style="text-align:right;"><input type="number" min="0" class="input stock-qty-input stock-billed-input" value="${l.quantity_billed ?? ""}" onchange="Stock.setLine(${i},'quantity_billed',this.value)" /></td>
                 <td style="text-align:right;"><input type="number" min="0" step="0.01" class="input stock-qty-input stock-rate-input" value="${billedRateInputValue(l)}" placeholder="${l._priceHidden ? "Enter rate" : ""}" onchange="Stock.setLineRate(${i},this.value)" title="${l._priceHidden ? "Cost hidden — type the vendor's paper rate" : "Defaults to our catalog rate — edit if the vendor's paper bill states a different rate"}" /></td>
                 <td style="text-align:right;"><input type="number" min="0" step="0.01" class="input stock-qty-input stock-amount-input" value="${billedAmountInputValue(l)}" placeholder="${l._priceHidden ? "Enter amount" : ""}" onchange="Stock.setLineAmount(${i},this.value)" title="${l._priceHidden ? "Cost hidden — type the vendor's paper amount" : "Defaults to qty x our rate — edit if the vendor's paper bill states a different rate/amount for this line"}" /></td>
@@ -1138,6 +1175,7 @@ const Stock = (() => {
             <td style="text-align:right;" id="stock-tfoot-amount">${fmtPrice(wizardQtySum("billed_amount"))}</td>
           </tr></tfoot></table>
         </div>
+        ${renderOverallUpliftCard()}
         ${renderVendorBillingTermsCard()}
         <div class="stock-bill-card">
           <h4>Vendor bill</h4>
@@ -1221,6 +1259,8 @@ const Stock = (() => {
     if (pctEl) receiptMeta.billingPct = pctEl.value || "";
     const gstPctEl = document.getElementById("stock-gst-pct");
     if (gstPctEl) receiptMeta.gstPct = gstPctEl.value || "";
+    const upliftEl = document.getElementById("stock-overall-uplift");
+    if (upliftEl) receiptMeta.overallUpliftPct = upliftEl.value || "";
     const ornEl = document.getElementById("stock-order-receipt-number");
     if (ornEl) receiptMeta.orderReceiptNumber = (ornEl.value || "").trim();
     const notesEl = document.getElementById("stock-receive-notes");
@@ -1853,6 +1893,7 @@ const Stock = (() => {
             debit_notes: debitNotesPayload,
             ...billingPctOverridePayload(),
             ...gstPctOverridePayload(),
+            ...overallUpliftPayload(),
           }
         : {
             vendor_id: wizardVendorId,
@@ -2426,6 +2467,107 @@ const Stock = (() => {
     } catch (e) { ctx.toast(e.message, "error"); }
     finally { ctx.hideLoading?.(); }
   }
+  function rateChangeLabel(oldRate, newRate) {
+    const oldN = Number(oldRate);
+    const newN = Number(newRate);
+    if (!Number.isFinite(oldN) || oldN === 0 || !Number.isFinite(newN)) return "";
+    const pct = ((newN - oldN) / oldN) * 100;
+    const abs = Math.abs(pct).toFixed(2);
+    if (pct > 0) return `${abs}% increase`;
+    if (pct < 0) return `${abs}% decrease`;
+    return "0.00% change";
+  }
+  function openRateEdit(idx) {
+    const line = wizardLines[idx];
+    if (!line || line._priceHidden) return;
+    const oldRate = Number(line.buying_price);
+    document.getElementById("modal-title").textContent = "Edit purchase rate";
+    document.getElementById("modal-body").innerHTML = `
+      <p style="margin:0 0 10px;">Old rate: <strong>${fmtPrice(oldRate)}</strong></p>
+      <label class="label">New rate</label>
+      <input type="number" min="0.01" step="0.01" class="input" id="stock-rate-edit-new" data-old-rate="${Number.isFinite(oldRate) ? oldRate : ""}" value="${Number.isFinite(oldRate) ? oldRate : ""}" oninput="Stock.onRateEditInput()" />
+      <p id="stock-rate-edit-pct" style="margin:10px 0 0;font-size:13px;color:var(--muted);">${rateChangeLabel(oldRate, oldRate)}</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">
+        <button type="button" class="btn btn-secondary" onclick="Stock.closeRateEdit()">Cancel</button>
+        <button type="button" class="btn btn-primary" onclick="Stock.confirmRateEdit(${idx})">OK</button>
+      </div>`;
+    document.getElementById("modal").classList.remove("hidden");
+    document.getElementById("stock-rate-edit-new")?.focus();
+  }
+  function closeRateEdit() {
+    document.getElementById("modal")?.classList.add("hidden");
+  }
+  function onRateEditInput() {
+    const input = document.getElementById("stock-rate-edit-new");
+    const oldRate = Number(input?.dataset?.oldRate);
+    const newRate = parseFloat(input?.value);
+    const el = document.getElementById("stock-rate-edit-pct");
+    if (el) el.textContent = rateChangeLabel(oldRate, newRate) || "Enter a new rate";
+  }
+  async function confirmRateEdit(idx) {
+    const line = wizardLines[idx];
+    if (!line) return;
+    const raw = document.getElementById("stock-rate-edit-new")?.value;
+    const next = parseFloat(raw);
+    if (!Number.isFinite(next) || next <= 0) {
+      return ctx.toast("Enter a purchase rate greater than zero", "error");
+    }
+    const oldRate = Number(line.buying_price);
+    ctx.showLoading?.();
+    try {
+      await ctx.api(`/stock/products/${line.catalog_product_id}/buying-price`, {
+        method: "PATCH",
+        body: JSON.stringify({ buying_price: next }),
+      });
+      const followedOld = !line._amountDirty && Number(line.billed_rate) === oldRate;
+      line.buying_price = next;
+      if (followedOld || line.billed_rate == null) {
+        line.billed_rate = next;
+        line.billed_amount = (Number(line.quantity_billed) || 0) * next;
+        line._amountDirty = false;
+      }
+      closeRateEdit();
+      ctx.invalidateCache?.("/catalog");
+      ctx.invalidateCache?.("/stock");
+      await refreshExpectedBillTotal();
+      await renderWizard();
+      ctx.toast("Purchase rate saved", "success");
+    } catch (e) { ctx.toast(e.message, "error"); }
+    finally { ctx.hideLoading?.(); }
+  }
+  async function setOverallUplift(raw) {
+    const trimmed = String(raw ?? "").trim();
+    if (trimmed !== "") {
+      const pct = parseFloat(trimmed);
+      if (!Number.isFinite(pct) || pct < 0) {
+        ctx.toast("Overall percent cannot be negative", "error");
+        return;
+      }
+    }
+    receiptMeta.overallUpliftPct = trimmed;
+    const amtEl = document.getElementById("stock-uplift-amount");
+    if (amtEl) amtEl.textContent = fmtPrice(increasedGoodsAmount());
+    if (!wizardReceiptId) return;
+    try {
+      await ctx.api(`/stock/receipts/${wizardReceiptId}/uplift`, {
+        method: "PATCH",
+        body: JSON.stringify({ overall_uplift_pct: trimmed === "" ? 0 : parseFloat(trimmed) }),
+      });
+      await refreshExpectedBillTotal();
+    } catch (e) { ctx.toast(e.message, "error"); }
+  }
+  async function refreshExpectedBillTotal() {
+    if (!wizardReceiptId) return;
+    saveReceiptMeta();
+    try {
+      await refreshBillPreview();
+      if (billPreview?.expected_bill_total) {
+        receiptMeta.totalBilledAmount = billPreview.expected_bill_total;
+        const totalEl = document.getElementById("stock-total-billed");
+        if (totalEl) totalEl.value = receiptMeta.totalBilledAmount;
+      }
+    } catch (_) {}
+  }
 // @slice 06-public
   return {
     init, load, setViewMode, render, openDetail, openLedgerDetail, openReceiptDetail, openVoucher, toastNoBill, ledgerTableHtml,
@@ -2435,6 +2577,7 @@ const Stock = (() => {
     openOfflineQtyPopup, closeOfflineQtyPopup, confirmOfflineQty, removeOfflineLine, bumpOfflineQty,
     wizardBack, wizardNext, submitReceipt, openDebitNote, removeDebitNote, editThreshold, setSellingPrice, adjustStock,
     openReceiptPdf, fetchReceiptPdf, openEditReceipt, selectPendingReceipt, changePendingReceipt,
+    openRateEdit, closeRateEdit, confirmRateEdit, onRateEditInput, setOverallUplift,
     voidReceipt, editPendingDebitNote,
     removeEditLine, toggleEditAddPicker, onEditAddSearch, addEditLine,
     reservedByPartyTable, openCustomerHold,

@@ -143,6 +143,7 @@ def init_db() -> None:
         _migrate_vendor_number()
         _migrate_receipt_billing_pct()
         _migrate_receipt_gst_pct()
+        _migrate_receipt_overall_uplift()
         _migrate_receipt_closed()
         _migrate_addon_stock()
         _migrate_legacy_staff_permissions()
@@ -435,6 +436,15 @@ def _migrate_receipt_gst_pct() -> None:
             _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN gst_rate_pct_applied NUMERIC(5,2)", critical=False)
         else:
             _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN IF NOT EXISTS gst_rate_pct_applied NUMERIC(5,2)", critical=False)
+
+
+def _migrate_receipt_overall_uplift() -> None:
+    """Bill-only overall percent. Alembic y6f7a8b9c0d1 is the deploy path."""
+    with engine.begin() as conn:
+        if _is_sqlite:
+            _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN overall_uplift_pct NUMERIC(8,2)", critical=False)
+        else:
+            _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN IF NOT EXISTS overall_uplift_pct NUMERIC(8,2)", critical=False)
 
 
 def _migrate_expense_is_cash() -> None:

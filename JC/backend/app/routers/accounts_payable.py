@@ -118,10 +118,6 @@ def settle_vendor_ap(
     if not vendor or vendor.deleted_at:
         raise HTTPException(404, "vendor not found")
     lock_ap_account(db, vendor_id)
-    totals = vendor_ap_totals(db, vendor_id)
-    outstanding = totals["outstanding"]
-    if outstanding <= 0:
-        raise HTTPException(400, "no outstanding balance to settle")
     amount = body.amount.quantize(Decimal("0.01"))
     pay_day = body.value_date or today_ist()
     from app.services.party_settlement import record_vendor_settlement
@@ -172,10 +168,6 @@ def record_vendor_payment(
     if not vendor or vendor.deleted_at:
         raise HTTPException(404, "vendor not found")
     lock_ap_account(db, vendor_id)
-    totals = vendor_ap_totals(db, vendor_id)
-    outstanding = totals["outstanding"]
-    if outstanding <= 0:
-        raise HTTPException(400, "No outstanding balance on this vendor to record a payment against")
     amount = body.amount.quantize(Decimal("0.01"))
     pay_day = body.value_date or today_ist()
     from app.services.party_settlement import record_vendor_settlement

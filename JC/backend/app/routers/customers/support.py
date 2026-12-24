@@ -111,8 +111,8 @@ def _to_public_many(
     show_ar = bool(
         auth and (
             auth.is_admin
-            or auth.has("ar.read")
-            or auth.has("ar.write")
+            or ("ar.read" in (auth.permissions or set()))
+            or ("ar.write" in (auth.permissions or set()))
             or include_history
         )
     )

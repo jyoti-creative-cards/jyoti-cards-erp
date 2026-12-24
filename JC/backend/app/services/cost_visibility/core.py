@@ -23,7 +23,7 @@ _BUYING_PRICE_DIFF_RE = re.compile(r"buying_price: [^;]*(?:; |$)")
 def can_see_cost(auth: Optional[AuthContext]) -> bool:
     if auth is None:
         return False
-    return auth.is_admin or auth.has("costs.read")
+    return auth.is_admin or ("costs.read" in (auth.permissions or set()))
 
 
 def hide_cost(value, auth: Optional[AuthContext]):

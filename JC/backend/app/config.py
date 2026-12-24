@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 
 from pydantic import field_validator, model_validator
@@ -18,6 +19,10 @@ class Settings(BaseSettings):
     # Customer portal — stay logged in on device for years
     jwt_customer_expire_minutes: int = 60 * 24 * 365 * 10  # ~10 years
     admin_api_key: str = ""
+    # Sales copy only. Never set this on the live app.
+    demo_mode: bool = False
+    # Typed in the cancel prompt when signed in with the admin key. Not a staff key.
+    admin_cancel_key: str = ""
 
     whatsapp_access_token: str = ""
     whatsapp_phone_number_id: str = ""
@@ -51,10 +56,21 @@ class Settings(BaseSettings):
             return False
         return str(v).strip().lower() in ("1", "true", "yes")
 
+    @field_validator("demo_mode", mode="before")
+    @classmethod
+    def _parse_demo_mode(cls, v: object) -> bool:
+        if isinstance(v, bool):
+            return v
+        if v is None:
+            return False
+        return str(v).strip().lower() in ("1", "true", "yes")
+
     @model_validator(mode="after")
     def _harden_jwt(self) -> "Settings":
         is_sqlite = self.database_url.strip().lower().startswith("sqlite:")
         secret = (self.jwt_secret or "").strip()
+        if self.demo_mode:
+            object.__setattr__(self, "whatsapp_disable", True)
         if not is_sqlite and (secret.lower() in _BAD_JWT_SECRETS or len(secret) < 16):
             raise ValueError(
                 "JWT_SECRET must be set to a strong value (≥16 chars) when not using sqlite"

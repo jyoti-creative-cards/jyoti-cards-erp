@@ -447,7 +447,7 @@ def _summaries_batch(db: Session, orders: list[CustomerOrder]) -> list[CustomerO
     cities = {c.id: c for c in db.query(City).filter(City.id.in_(city_ids)).all()} if city_ids else {}
     sources = _sources_for_received_many(db, ids)
     pairs = _order_pairs(db, orders)
-    from app.services.customer_selling.marking import staff_mark_visible, stage_customer_notes
+    from app.services.customer_selling.marking import stage_customer_notes, visible_staff_mark
     stage = "open" if orders and orders[0].bucket == "open" else "received"
     cust_notes = stage_customer_notes(db, cids, stage)
     search_by_order: dict[int, dict] = defaultdict(lambda: {"text": set(), "prices": []})
@@ -481,7 +481,8 @@ def _summaries_batch(db: Session, orders: list[CustomerOrder]) -> list[CustomerO
         line_count, total = line_stats.get(order.id, (0, 0))
         display_date = order.updated_at
         notes = cust_notes.get(order.customer_id, [])
-        shown = staff_mark_visible(order.marking, notes)
+        from app.services.customer_selling.marking import visible_staff_mark
+        shown = visible_staff_mark(db, order, notes)
         out.append(
             CustomerOrderSummary(
                 id=order.id,
@@ -536,10 +537,10 @@ def _summary(db: Session, order: CustomerOrder) -> CustomerOrderSummary:
     cust = db.get(Customer, order.customer_id)
     city = db.get(City, cust.city_id) if cust and cust.city_id else None
     display_date = order.updated_at
-    from app.services.customer_selling.marking import staff_mark_visible, stage_customer_notes
+    from app.services.customer_selling.marking import stage_customer_notes, visible_staff_mark
     stage = "open" if order.bucket == "open" else "received"
     notes = stage_customer_notes(db, [order.customer_id], stage).get(order.customer_id, [])
-    shown = staff_mark_visible(order.marking, notes)
+    shown = visible_staff_mark(db, order, notes)
     cust_note = notes[0] if notes else None
     return CustomerOrderSummary(
         id=order.id,
@@ -687,8 +688,30 @@ def list_customer_orders(
                 catalogue_cids.add(int(cid))
         touched_by_cid = {int(r[0]): r[3] for r in rows}
         creators_by_cid, marks_by_cid = _confirmed_tile(db, cids)
-        from app.services.customer_selling.marking import staff_mark_visible, stage_customer_notes
+        from app.services.customer_selling.marking import staff_mark_visible, stage_customer_notes, stale_staff_mark
         cust_notes = stage_customer_notes(db, cids, "open")
+        if marks_by_cid:
+            placed_rows = (
+                db.query(
+                    CustomerOrder.customer_id,
+                    CustomerOrderPlacement.placed_at,
+                    CustomerOrderPlacement.customer_notes,
+                )
+                .join(CustomerOrder, CustomerOrder.id == CustomerOrderPlacement.customer_order_id)
+                .filter(
+                    CustomerOrder.customer_id.in_(list(marks_by_cid)),
+                    CustomerOrder.bucket == "open",
+                    CustomerOrder.is_open.is_(True),
+                    CustomerOrderPlacement.deleted_at.is_(None),
+                )
+                .all()
+            )
+            by_cid: dict[int, list] = {}
+            for cid, placed_at, notes in placed_rows:
+                by_cid.setdefault(int(cid), []).append((placed_at, notes))
+            for cid, text in list(marks_by_cid.items()):
+                if stale_staff_mark(text, by_cid.get(cid, [])):
+                    marks_by_cid.pop(cid, None)
         show_by_cid = {}
         for order in (
             db.query(CustomerOrder)

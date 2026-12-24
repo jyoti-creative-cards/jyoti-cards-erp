@@ -940,7 +940,7 @@ const OrderDesk = (() => {
       packagingCharges: "",
       additionalCharges: [{ name: "", amount: "" }],
       billSeriesId: L().defaultBillSeriesId(shared.series),
-      narration: ownMark(pctx.default_narration || pctx.latest_marking) || "",
+      narration: ownMark(pctx.default_narration) || "",
       latestMark: pctx.latest_marking || "",
       customerNotes: Array.isArray(pctx.customer_markings) ? pctx.customer_markings : (pctx.customer_marking ? [pctx.customer_marking] : []),
       showToCustomer: !!pctx.marking_show_to_customer,

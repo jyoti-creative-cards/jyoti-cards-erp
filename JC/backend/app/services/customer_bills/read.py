@@ -89,18 +89,8 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
             .all()
         )
         staff, cust = resolve_pair(chosen, [(source, note) for source, note in notes])
-    latest_bill = (
-        db.query(CustomerBill.narration)
-        .filter(
-            CustomerBill.customer_id == customer_id,
-            CustomerBill.cancelled_at.is_(None),
-            CustomerBill.deleted_at.is_(None),
-        )
-        .order_by(CustomerBill.id.desc())
-        .first()
-    )
-    repeat = _last_piece(latest_bill[0] if latest_bill else None) or single_mark(staff, cust) or ""
-    from app.services.customer_selling.marking import clean_mark, staff_mark_visible
+    repeat = single_mark(staff, cust) or ""
+    from app.services.customer_selling.marking import clean_mark, staff_mark_visible, stale_staff_mark
 
     notes = []
     seen = set()
@@ -114,12 +104,24 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
         seen.add(text.casefold())
         notes.append(text)
     staff = staff_mark_visible(clean_mark(chosen.marking) if chosen is not None else None, notes)
+    if staff and chosen is not None:
+        placed = (
+            db.query(CustomerOrderPlacement.placed_at, CustomerOrderPlacement.customer_notes)
+            .filter(
+                CustomerOrderPlacement.customer_order_id == chosen.id,
+                CustomerOrderPlacement.deleted_at.is_(None),
+            )
+            .all()
+        )
+        if stale_staff_mark(staff, placed):
+            staff = None
+    repeat = staff or ""
     show = bool(getattr(chosen, "marking_show_to_customer", False)) and bool(staff)
     return {
         "lines": out,
         "orders": orders,
         "default_narration": staff or "",
-        "latest_marking": staff or repeat,
+        "latest_marking": staff or "",
         "customer_marking": notes[0] if notes else "",
         "customer_markings": notes,
         "marking_show_to_customer": show,

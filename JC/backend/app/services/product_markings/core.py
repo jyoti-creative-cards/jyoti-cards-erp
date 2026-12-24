@@ -120,8 +120,22 @@ def party_bill_narration(db: Session, bill) -> str:
             .all()
         )
         markings = [(row.text, bool(row.show_to_party)) for row in rows]
-    staff = bill.narration if getattr(bill, "narration_show_to_customer", False) else None
-    return narration_for_party(staff, markings)
+    return narration_for_party(bill.narration, markings)
+
+
+def party_shop_marking(db: Session, product_id: int) -> str | None:
+    """Customer portal search. A product marking is shown only when show to party is on."""
+    names = []
+    seen = set()
+    for row in _active_rows(db, product_id):
+        if not row.show_to_party:
+            continue
+        key = row.text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(row.text)
+    return ", ".join(names) or None
 
 
 def display_marking(db: Session, product: CatalogProduct | None) -> str | None:

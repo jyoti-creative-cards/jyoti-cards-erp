@@ -190,6 +190,7 @@ function altProduct(a: ShopProductPublic["alternatives"][number]): ShopProductPu
     selling_price: a.selling_price || "0",
     stock_status: a.stock_status || "in_stock",
     quantity_on_hand: a.quantity_on_hand ?? 0,
+    marking: null,
     alternatives: [],
   };
 }
@@ -226,6 +227,7 @@ function ProductTile({
       </div>
       <div className={`flex flex-1 flex-col gap-3 ${compact ? "p-3" : "p-4 sm:p-5"}`}>
         <p className={`font-display font-semibold leading-snug text-jc-ink ${compact ? "text-base" : "text-xl"}`}>{p.our_product_id}</p>
+        {p.marking ? <p className="text-sm font-semibold leading-relaxed text-amber-800">{p.marking}</p> : null}
         {compact ? null : <p className="text-sm leading-relaxed text-jc-muted">{avail.hint}</p>}
         <div className="mt-auto pt-1">
           {canOrder ? (

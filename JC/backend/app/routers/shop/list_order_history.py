@@ -316,6 +316,7 @@ def product_search(
     alt_map = _alternatives_batch(db, ids, stock, wanted=qty)
     out = [
         _to_shop_product(
+            db,
             p,
             qty=stock.get(p.id, (0, 5))[0],
             th=stock.get(p.id, (0, 5))[1],
@@ -330,6 +331,7 @@ def product_search(
     return out
 
 def _to_shop_product(
+    db: Session,
     p: CatalogProduct,
     *,
     qty: int,
@@ -340,6 +342,8 @@ def _to_shop_product(
 ) -> ShopProductPublic:
     raw_lbl = status or stock_status_label(qty, th)
     lbl = raw_lbl
+    from app.services.product_markings import party_shop_marking
+
     return ShopProductPublic(
         catalog_product_id=p.id,
         our_product_id=p.our_product_id,
@@ -348,6 +352,7 @@ def _to_shop_product(
         stock_status=lbl,
         category=p.category,
         year_group=p.year_group,
+        marking=party_shop_marking(db, p.id),
         addons=[
             ShopAddonPublic(
                 our_product_id=a["our_product_id"],

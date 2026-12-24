@@ -166,6 +166,50 @@ def notes_for_bill(db: Session, bill) -> list[str]:
     return [note] if note else []
 
 
+def stale_staff_mark(mark: str | None, placements: list[tuple]) -> bool:
+    """A leftover note from an earlier day is not today's marking."""
+    text = clean_mark(mark)
+    if not text or not placements:
+        return False
+    from datetime import timezone
+
+    from app.services.biz_date import to_ist
+
+    days = []
+    stamped = []
+    for placed_at, notes in placements:
+        if placed_at is None:
+            continue
+        stamp = placed_at if getattr(placed_at, "tzinfo", None) else placed_at.replace(tzinfo=timezone.utc)
+        day = to_ist(stamp).date()
+        days.append(day)
+        stamped.append((day, clean_mark(notes)))
+    if len(set(days)) < 2:
+        return False
+    newest = max(days)
+    older = {note.casefold() for day, note in stamped if day < newest and note}
+    return text.casefold() in older
+
+
+def visible_staff_mark(db: Session, order: CustomerOrder | None, customer_notes: list[str] | None) -> str | None:
+    text = staff_mark_visible(getattr(order, "marking", None) if order is not None else None, customer_notes)
+    if not text or order is None:
+        return text
+    from app.models.customer_order import CustomerOrderPlacement
+
+    placed = (
+        db.query(CustomerOrderPlacement.placed_at, CustomerOrderPlacement.customer_notes)
+        .filter(
+            CustomerOrderPlacement.customer_order_id == order.id,
+            CustomerOrderPlacement.deleted_at.is_(None),
+        )
+        .all()
+    )
+    if stale_staff_mark(text, placed):
+        return None
+    return text
+
+
 def staff_mark_visible(mark: str | None, customer_notes: list[str] | None) -> str | None:
     """Staff words only. A customer note that was copied onto the marking is not staff text."""
     text = clean_mark(mark)
@@ -247,8 +291,6 @@ def resolve_pair(order: CustomerOrder | None, placement_rows: list[tuple[str | N
             bucket = leg_cust if (source or "").strip().lower() in PORTAL_SOURCES else leg_staff
             if text not in bucket:
                 bucket.append(text)
-    if staff is None and leg_staff:
-        staff = leg_staff[-1]
     if cust is None and leg_cust:
         cust = leg_cust[-1]
     if staff and cust and staff.casefold() == cust.casefold():

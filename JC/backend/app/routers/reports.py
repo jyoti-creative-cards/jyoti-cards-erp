@@ -650,6 +650,7 @@ def product_markings_assign(
     db.commit()
     response_cache.invalidate("catalog:")
     response_cache.invalidate("stock:")
+    response_cache.invalidate("shop:")
     return {"assigned": count}
 
 
@@ -672,6 +673,7 @@ def product_marking_edit(
     db.commit()
     response_cache.invalidate("catalog:")
     response_cache.invalidate("stock:")
+    response_cache.invalidate("shop:")
     return {"ok": True}
 
 
@@ -690,6 +692,7 @@ def product_marking_delete(
     db.commit()
     response_cache.invalidate("catalog:")
     response_cache.invalidate("stock:")
+    response_cache.invalidate("shop:")
     return {"ok": True}
 
 
@@ -720,6 +723,7 @@ def product_marking_party(
     db.commit()
     response_cache.invalidate("catalog:")
     response_cache.invalidate("stock:")
+    response_cache.invalidate("shop:")
     return {"updated": count}
 
 

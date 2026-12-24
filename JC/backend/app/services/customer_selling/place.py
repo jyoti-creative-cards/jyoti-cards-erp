@@ -271,8 +271,23 @@ def create_received_placement(
     # placement.placed_at for reporting. A backdated admin entry should land in "Past",
     # not silently masquerade as "Today".
     received.updated_at = datetime.now(timezone.utc)
-    from app.services.customer_selling.marking import note_onto_order
+    from app.services.biz_date import to_ist
+    from app.services.customer_selling.marking import clean_mark, note_onto_order
 
+    older = (
+        db.query(CustomerOrderPlacement.placed_at)
+        .filter(
+            CustomerOrderPlacement.customer_order_id == received.id,
+            CustomerOrderPlacement.id != placement.id,
+            CustomerOrderPlacement.deleted_at.is_(None),
+        )
+        .all()
+    )
+    new_day = to_ist(when).date() if when is not None else None
+    if new_day and any(stamp and to_ist(stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)).date() < new_day for (stamp,) in older):
+        if not clean_mark(customer_notes) or (order_source or "").strip().lower() in {"app", "portal", "shop"}:
+            received.marking = None
+            received.marking_show_to_customer = False
     note_onto_order(received, source=order_source, notes=customer_notes)
     from app.services.customer_selling.marking import clean_mark
     from app.services.text_events import remember

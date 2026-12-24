@@ -31,6 +31,7 @@ export interface ShopProductPublic {
   selling_price: string;
   stock_status: string;
   quantity_on_hand?: number;
+  marking?: string | null;
   alternatives: ShopProductAlternativePublic[];
 }
 

@@ -14,7 +14,7 @@ from app.models.stock import StockBalance
 from app.models.vendor import Vendor
 from app.routers.customer_orders import list_customer_orders
 from app.services.customer_order_flow import confirm_received_order, create_received_placement
-from app.services.customer_selling.marking import set_live_marking, stage_customer_notes
+from app.services.customer_selling.marking import set_live_marking, stale_staff_mark, stage_customer_notes
 from app.services.product_markings import party_bill_narration
 
 AUTH = AuthContext(actor_type="admin", actor_id=1, actor_name="Test Admin")
@@ -110,15 +110,22 @@ def test_customer_note_and_staff_flag_move_when_the_order_is_confirmed():
     db.close()
 
 
-def test_bill_prints_staff_marking_only_when_show_to_customer_is_on():
+def test_bill_prints_the_marking_written_on_the_bill():
     db = _db()
 
     class Bill:
         id = 1
-        narration = "Internal hold"
+        narration = "YAHI PRINT HOGA BY LOKESH BHAIYA"
         narration_show_to_customer = False
 
-    assert party_bill_narration(db, Bill()) == ""
-    Bill.narration_show_to_customer = True
-    assert "Internal hold" in party_bill_narration(db, Bill())
+    assert "YAHI PRINT HOGA BY LOKESH BHAIYA" in party_bill_narration(db, Bill())
     db.close()
+
+
+def test_yesterday_note_is_not_todays_marking():
+    from datetime import datetime, timezone
+
+    yesterday = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+    today = datetime(2026, 12, 24, 6, 0, tzinfo=timezone.utc)
+    assert stale_staff_mark("SC ORDER", [(yesterday, "SC ORDER"), (today, None)]) is True
+    assert stale_staff_mark("Pack separately", [(yesterday, "SC ORDER"), (today, None)]) is False

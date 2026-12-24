@@ -10,7 +10,7 @@ from app.db.session import Base
 from app.models.catalog_product import CatalogProduct
 from app.models.product_marking import ProductMarking
 from app.models.vendor import Vendor
-from app.services.product_markings import active_party_flag, list_assignments, narration_for_party
+from app.services.product_markings import active_party_flag, list_assignments, narration_for_party, party_shop_marking
 
 
 def test_hidden_marking_stays_off_the_bill():
@@ -50,4 +50,8 @@ def test_on_product_is_not_the_same_as_show_to_customer():
     assert row["active"] is True
     assert row["show_to_party"] is False
     assert active_party_flag(db, product.id)["show_to_party"] is False
+    assert party_shop_marking(db, product.id) is None
+    db.query(ProductMarking).filter(ProductMarking.catalog_product_id == product.id).update({"show_to_party": True})
+    db.commit()
+    assert party_shop_marking(db, product.id) == "keep aside"
     db.close()

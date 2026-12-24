@@ -41,6 +41,7 @@ class ShopProductPublic(BaseModel):
     quantity_on_hand: int = 0
     category: Optional[str] = None
     year_group: Optional[str] = None
+    marking: Optional[str] = None
     addons: List[ShopAddonPublic] = []
     alternatives: List[ShopAlternativePublic] = []
 

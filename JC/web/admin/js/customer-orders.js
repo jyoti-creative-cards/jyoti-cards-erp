@@ -416,6 +416,9 @@ const CustomerOrders = (() => {
     for (const name of createdByPick) {
       if (!seen.has(name.toLowerCase())) names.push(name);
     }
+    if (!seen.has("customer") && !createdByPick.some(n => n.toLowerCase() === "customer")) {
+      names.push("Customer");
+    }
     names.sort((a, b) => a.localeCompare(b));
     if (!names.length && !createdByPick.length) return "";
     const summary = createdByPick.length ? createdByPick.join(", ") : "Created by";

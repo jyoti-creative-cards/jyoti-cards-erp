@@ -205,7 +205,7 @@ def _creators_by_order(db: Session, order_ids: list[int]) -> dict[int, list[str]
 
 
 def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, list[str]], dict[int, str]]:
-    """Who placed the latest confirmed order, and its own marking if one was typed."""
+    """Who placed the confirmed order, and its own marking if one was typed."""
     from app.services.customer_selling.marking import clean_mark
 
     if not customer_ids:
@@ -213,7 +213,7 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
     rows = (
         db.query(
             CustomerOrder.customer_id,
-            CustomerOrderPlacement.placed_at,
+            CustomerOrderPlacement.order_source,
             CustomerOrderPlacement.placed_by_name,
             CustomerOrderPlacement.customer_notes,
         )
@@ -227,14 +227,13 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
         )
         .all()
     )
-    latest: dict[int, tuple] = {}
-    for customer_id, placed_at, name, notes in rows:
+    creators: dict[int, list[str]] = {}
+    for customer_id, source, name, notes in rows:
         cid = int(customer_id)
-        prev = latest.get(cid)
-        stamp = placed_at if placed_at is not None and placed_at.tzinfo else (placed_at or datetime.min).replace(tzinfo=timezone.utc)
-        prev_stamp = prev[0] if prev is not None and prev[0] is not None and prev[0].tzinfo else ((prev[0] if prev else None) or datetime.min).replace(tzinfo=timezone.utc)
-        if prev is None or stamp >= prev_stamp:
-            latest[cid] = (stamp, (name or "").strip(), notes)
+        label = _who_made(source, name, notes)
+        bucket = creators.setdefault(cid, [])
+        if label and label not in bucket:
+            bucket.append(label)
     orders = (
         db.query(CustomerOrder)
         .filter(
@@ -245,14 +244,8 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
         .all()
     )
     saved = {int(order.customer_id): clean_mark(order.marking) for order in orders}
-    creators: dict[int, list[str]] = {}
     marks: dict[int, str] = {}
-    seen = set(latest) | set(saved)
-    for cid in seen:
-        name = (latest.get(cid) or (None, "", None))[1]
-        if name:
-            creators[cid] = [name]
-        text = saved.get(cid)
+    for cid, text in saved.items():
         if text:
             marks[cid] = text
     return creators, marks

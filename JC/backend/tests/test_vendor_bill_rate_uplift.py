@@ -70,6 +70,37 @@ def _setup(db, *, billed=False):
     return vendor, receipt, prod, line
 
 
+STAFF = AuthContext(actor_type="staff", actor_id=2, actor_name="Fiza", permissions={"vendor_orders.write"})
+
+
+def test_staff_sees_purchase_rate_on_to_bill(db):
+    from app.routers.stock.get_stock_detail import get_receipt_for_bill
+
+    _, receipt, _, _ = _setup(db)
+    detail = get_receipt_for_bill(receipt.id, db=db, auth=STAFF)
+    assert Decimal(detail.lines[0].buying_price) == Decimal("26.50")
+
+
+def test_staff_can_edit_purchase_rate_on_to_bill(db):
+    from app.routers.stock.get_stock_detail import BuyingPriceUpdate, update_buying_price
+
+    _, _, prod, line = _setup(db)
+    result = update_buying_price(prod.id, BuyingPriceUpdate(buying_price=Decimal("30")), db=db, auth=STAFF)
+    db.refresh(prod)
+    db.refresh(line)
+    assert Decimal(result["buying_price"]) == Decimal("30.00")
+    assert prod.buying_price == Decimal("30.00")
+    assert line.buying_price == Decimal("30.00")
+
+
+def test_staff_still_cannot_see_cost_outside_to_bill(db):
+    from app.routers.stock.actions import get_receipt_detail
+
+    _, receipt, _, _ = _setup(db, billed=True)
+    detail = get_receipt_detail(receipt.id, db=db, auth=STAFF)
+    assert detail["lines"][0]["buying_price"] == "—"
+
+
 def test_rate_edit_updates_product_and_pending_line(db):
     vendor, receipt, prod, line = _setup(db)
     update_product_buying_price(db, AUTH, prod.id, Decimal("30"))

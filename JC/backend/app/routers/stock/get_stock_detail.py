@@ -42,7 +42,7 @@ from app.schemas.stock import (
     BuyingPriceUpdate,
     ReceiptUpliftIn,
 )
-from app.services.cost_visibility import can_see_cost, hide_cost
+from app.services.cost_visibility import hide_cost
 from app.services.pricing import coerce_selling_price, effective_selling_price
 from app.services.stock_levels import admin_stock_status_label
 from app.schemas.ledger import StockLedgerDetail
@@ -343,7 +343,8 @@ def get_receipt_for_bill(
             vendor_product_id=prod.vendor_product_id if prod else None,
             year_group=prod.year_group if prod else None,
             quantity_received=ln.quantity_received,
-            buying_price=hide_cost(format(buy, "f"), auth),
+            # Whoever bills a vendor receipt needs the purchase rate to check the bill.
+            buying_price=format(buy, "f"),
             unit=prod.unit if prod else None,
             image_urls=presigned_urls(prod.image_keys or []) if prod else [],
         ))
@@ -386,8 +387,6 @@ def update_buying_price(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("vendor_orders.write")),
 ) -> dict:
-    if not can_see_cost(auth):
-        raise HTTPException(403, "cost visibility required")
     row = update_product_buying_price(db, auth, catalog_product_id, body.buying_price)
     return {"ok": True, "catalog_product_id": row.id, "buying_price": format(row.buying_price, "f")}
 

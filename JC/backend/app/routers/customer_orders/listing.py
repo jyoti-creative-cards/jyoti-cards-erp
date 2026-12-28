@@ -205,7 +205,7 @@ def _creators_by_order(db: Session, order_ids: list[int]) -> dict[int, list[str]
 
 
 def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, list[str]], dict[int, str]]:
-    """Who placed the confirmed order, and its own marking if one was typed."""
+    """Who placed the latest confirmed order, and its own marking if one was typed."""
     from app.services.customer_selling.marking import clean_mark
 
     if not customer_ids:
@@ -213,6 +213,7 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
     rows = (
         db.query(
             CustomerOrder.customer_id,
+            CustomerOrderPlacement.placed_at,
             CustomerOrderPlacement.order_source,
             CustomerOrderPlacement.placed_by_name,
             CustomerOrderPlacement.customer_notes,
@@ -227,13 +228,19 @@ def _confirmed_tile(db: Session, customer_ids: list[int]) -> tuple[dict[int, lis
         )
         .all()
     )
-    creators: dict[int, list[str]] = {}
-    for customer_id, source, name, notes in rows:
+    latest: dict[int, tuple] = {}
+    for customer_id, placed_at, source, name, notes in rows:
         cid = int(customer_id)
+        prev = latest.get(cid)
+        stamp = placed_at if placed_at is not None and placed_at.tzinfo else (placed_at or datetime.min).replace(tzinfo=timezone.utc)
+        prev_stamp = prev[0] if prev is not None and prev[0] is not None and prev[0].tzinfo else ((prev[0] if prev else None) or datetime.min).replace(tzinfo=timezone.utc)
+        if prev is None or stamp >= prev_stamp:
+            latest[cid] = (stamp, source, name, notes)
+    creators: dict[int, list[str]] = {}
+    for cid, (_stamp, source, name, notes) in latest.items():
         label = _who_made(source, name, notes)
-        bucket = creators.setdefault(cid, [])
-        if label and label not in bucket:
-            bucket.append(label)
+        if label:
+            creators[cid] = [label]
     orders = (
         db.query(CustomerOrder)
         .filter(

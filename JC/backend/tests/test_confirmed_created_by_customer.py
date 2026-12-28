@@ -77,7 +77,7 @@ def test_staff_confirmed_order_keeps_staff_name():
     db.close()
 
 
-def test_mixed_confirmed_order_keeps_customer_and_staff():
+def test_mixed_confirmed_order_shows_only_the_latest_creator():
     db = _db()
     customer, product = _party(db, name="Jain", phone="9000003333")
     create_received_placement(
@@ -97,6 +97,7 @@ def test_mixed_confirmed_order_keeps_customer_and_staff():
     db.commit()
 
     creators, _marks = _confirmed_tile(db, [customer.id])
-    assert "Customer" in creators[customer.id]
-    assert "Raj" in creators[customer.id]
+    assert creators[customer.id] == ["Raj"]
+    rows = list_customer_orders(bucket="open", day="all", db=db, auth=AUTH)
+    assert rows[0].created_by == ["Raj"]
     db.close()

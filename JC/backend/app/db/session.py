@@ -144,6 +144,7 @@ def init_db() -> None:
         _migrate_receipt_billing_pct()
         _migrate_receipt_gst_pct()
         _migrate_receipt_overall_uplift()
+        _migrate_customer_marking_print()
         _migrate_receipt_closed()
         _migrate_addon_stock()
         _migrate_legacy_staff_permissions()
@@ -445,6 +446,19 @@ def _migrate_receipt_overall_uplift() -> None:
             _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN overall_uplift_pct NUMERIC(8,2)", critical=False)
         else:
             _exec_sql(conn, "ALTER TABLE jc_stock_receipts ADD COLUMN IF NOT EXISTS overall_uplift_pct NUMERIC(8,2)", critical=False)
+
+
+def _migrate_customer_marking_print() -> None:
+    """Customer marking printed on bills. Alembic z7a8b9c0d1e2 is the deploy path."""
+    for table, column in (
+        ("jc_customer_bills", "customer_marking"),
+        ("jc_customer_orders", "customer_marking_override"),
+    ):
+        with engine.begin() as conn:
+            if _is_sqlite:
+                _exec_sql(conn, f"ALTER TABLE {table} ADD COLUMN {column} TEXT", critical=False)
+            else:
+                _exec_sql(conn, f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} TEXT", critical=False)
 
 
 def _migrate_expense_is_cash() -> None:

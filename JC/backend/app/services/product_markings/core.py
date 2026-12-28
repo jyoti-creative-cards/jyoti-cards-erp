@@ -66,63 +66,6 @@ def marking_labels(db: Session, product_ids: list[int]) -> dict[int, str | None]
     return out
 
 
-def narration_for_party(narration: str | None, markings: list[tuple[str, bool]]) -> str:
-    """Customer bill copy. A product marking is included only when show to party is on."""
-    hidden = []
-    shown = []
-    seen = set()
-    for text, show in markings:
-        cleaned = " ".join(str(text or "").split())
-        if not cleaned:
-            continue
-        if show:
-            if cleaned.casefold() not in seen:
-                seen.add(cleaned.casefold())
-                shown.append(cleaned)
-        else:
-            hidden.append(cleaned)
-    text = narration or ""
-    for secret in sorted(hidden, key=len, reverse=True):
-        text = re.sub(re.escape(secret), " ", text, flags=re.IGNORECASE)
-    parts = []
-    for piece in re.split(r"[·\n]+", text):
-        bit = " ".join(piece.split()).strip(" -·")
-        if bit:
-            parts.append(bit)
-    have = {part.casefold() for part in parts}
-    for mark in shown:
-        if mark.casefold() not in have:
-            parts.append(mark)
-            have.add(mark.casefold())
-    return " · ".join(parts)
-
-
-def party_bill_narration(db: Session, bill) -> str:
-    from app.models.customer_bill import CustomerBillLine
-
-    ids = [
-        int(row[0])
-        for row in db.query(CustomerBillLine.catalog_product_id)
-        .filter(CustomerBillLine.bill_id == bill.id, CustomerBillLine.catalog_product_id.isnot(None))
-        .all()
-        if row[0]
-    ]
-    markings: list[tuple[str, bool]] = []
-    if ids:
-        today = today_ist()
-        rows = (
-            db.query(ProductMarking)
-            .filter(
-                ProductMarking.catalog_product_id.in_(ids),
-                ProductMarking.starts_on <= today,
-                ProductMarking.ends_on >= today,
-            )
-            .all()
-        )
-        markings = [(row.text, bool(row.show_to_party)) for row in rows]
-    return narration_for_party(bill.narration, markings)
-
-
 def party_shop_marking(db: Session, product_id: int) -> str | None:
     """Customer portal search. A product marking is shown only when show to party is on."""
     names = []

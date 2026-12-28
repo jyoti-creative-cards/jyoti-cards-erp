@@ -70,6 +70,7 @@ function run(argv) {
     force_credit_override: false,
     confirm_duplicate: false,
     bill_series_id: 2,
+    catalogs_complete: false,
     transport_mode: "bus",
     freight_agent_id: 8,
     freight_charges: "40",
@@ -77,6 +78,13 @@ function run(argv) {
     placement_ids: [15],
     on_commission_agent: false,
   });
+  eq("customer marking", L.billBody(Object.assign({}, state, { customerMark: " Bus " })).customer_marking, "Bus");
+  eq("cleared customer marking", L.billBody(Object.assign({}, state, { customerMark: "" })).customer_marking, "");
+  eq("selected customer marking", L.selectedCustomerMark([
+    { placement_id: 1, order_source: "app", customer_notes: "Bus" },
+    { placement_id: 2, order_source: "offline", customer_notes: "Hold" },
+    { placement_id: 3, order_source: "app", customer_notes: "Call" },
+  ], [1, 2, 3]), "Call · Bus");
   state.discSource = "net";
   state.lines[0].discSource = "net";
   eq("net rate wins", L.billBody(state).lines[0].net_rate, 90);

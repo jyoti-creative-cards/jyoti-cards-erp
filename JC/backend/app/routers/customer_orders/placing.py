@@ -288,6 +288,10 @@ def replace_placement_endpoint(
             from app.services.customer_selling.marking import set_order_marking
 
             set_order_marking(order, body.narration)
+        if body.customer_marking is not None:
+            from app.services.customer_selling.marking import set_customer_marking
+
+            set_customer_marking(db, order, body.customer_marking)
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e)) from e
@@ -373,6 +377,7 @@ def get_placement_detail(
         id=placement.id,
         status=view.get("status") or placement.status,
         customer_notes=staff_order_note(placement.customer_notes),
+        order_source=placement.order_source,
         cancel_reason=placement.cancel_reason,
         placed_at=placement.placed_at,
         display_date=view.get("display_date") or placement.placed_at,
@@ -424,6 +429,10 @@ def confirm_customer_order(
         set_order_marking(received, body.marking)
         if received is not None and body.show_to_customer is not None:
             received.marking_show_to_customer = bool(body.show_to_customer) and bool(received.marking)
+    if body is not None and body.customer_marking is not None:
+        from app.services.customer_selling.marking import set_customer_marking
+
+        set_customer_marking(db, get_open_customer_order(db, customer_id, "received"), body.customer_marking)
     customer = db.get(Customer, customer_id)
     if not customer or customer.deleted_at:
         raise HTTPException(404, "customer not found")
@@ -499,6 +508,20 @@ def update_customer_marking(
             bill.totals_json = totals
             flag_modified(bill, "totals_json")
             remember(db, kind="bill", subject=str(bill.id), body=value or "", actor=auth.actor_name)
+    elif body.kind == "customer" and body.bill_ids:
+        bills = (
+            db.query(CustomerBill)
+            .filter(CustomerBill.id.in_(body.bill_ids), CustomerBill.customer_id == customer_id)
+            .all()
+        )
+        if len(bills) != len(set(body.bill_ids)):
+            raise HTTPException(404, "bill not found")
+        value = clean_mark(body.text) or ""
+        for bill in bills:
+            bill.customer_marking = value
+            bill.document_key = None
+    elif body.kind == "customer":
+        set_live_marking(db, customer_id, kind="customer", text=body.text, actor=auth.actor_name, stage=body.stage)
     else:
         set_live_marking(
             db,
@@ -623,6 +646,10 @@ def create_offline_customer_order(
 
             set_order_marking(db.get(CustomerOrder, placement.customer_order_id), body.narration)
         promote_placement_to_confirmed(db, placement)
+        if (body.customer_marking or "").strip():
+            from app.services.customer_selling.marking import set_customer_marking
+
+            set_customer_marking(db, db.get(CustomerOrder, placement.customer_order_id), body.customer_marking)
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e)) from e
@@ -682,6 +709,10 @@ def create_new_customer_order(
             from app.services.customer_selling.marking import set_order_marking
 
             set_order_marking(db.get(CustomerOrder, placement.customer_order_id), body.narration)
+        if (body.customer_marking or "").strip():
+            from app.services.customer_selling.marking import set_customer_marking
+
+            set_customer_marking(db, db.get(CustomerOrder, placement.customer_order_id), body.customer_marking)
     except ValueError as e:
         db.rollback()
         raise HTTPException(400, str(e)) from e

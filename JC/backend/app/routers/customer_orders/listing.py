@@ -448,7 +448,7 @@ def _summaries_batch(db: Session, orders: list[CustomerOrder]) -> list[CustomerO
     sources = _sources_for_received_many(db, ids)
     pairs = _order_pairs(db, orders)
     from app.services.customer_selling.marking import stage_customer_notes, visible_staff_mark
-    stage = "open" if orders and orders[0].bucket == "open" else "received"
+    stage = orders[0].bucket if orders else "received"
     cust_notes = stage_customer_notes(db, cids, stage)
     search_by_order: dict[int, dict] = defaultdict(lambda: {"text": set(), "prices": []})
     open_bits = (
@@ -868,15 +868,16 @@ def list_customer_orders(
         customers_by_id = {
             c.id: c for c in db.query(Customer).filter(Customer.id.in_(bill_cids)).all()
         } if bill_cids else {}
-        from app.services.customer_selling.marking import notes_for_bill, staff_mark_visible
+        from app.services.customer_selling.marking import join_notes, notes_for_bills, staff_mark_visible
         bill_notes = {}
         bill_show = {}
+        notes_by_bill = notes_for_bills(db, [b for _, bills, _, _ in bill_rows for b in bills])
         for _cid, bills, _display, _newest in bill_rows:
             notes = []
             seen = set()
             show = False
             for bill in bills:
-                for note in notes_for_bill(db, bill):
+                for note in notes_by_bill.get(int(bill.id), []):
                     key = note.casefold()
                     if key in seen:
                         continue
@@ -908,7 +909,7 @@ def list_customer_orders(
             cust_obj = customers_by_id.get(int(cid))
             ordered_bills = sorted(bills, key=lambda b: int(b.id or 0))
             chips = [
-                {"bill_id": b.id, "bill_number": b.bill_number, "grand_total": format(b.grand_total or 0, "f"), "created_at": b.created_at, "narration": (b.narration or "").strip() or None}
+                {"bill_id": b.id, "bill_number": b.bill_number, "grand_total": format(b.grand_total or 0, "f"), "created_at": b.created_at, "narration": (b.narration or "").strip() or None, "customer_marking": join_notes(notes_by_bill.get(int(b.id), [])) or None}
                 for b in ordered_bills
             ]
             total = sum((b.grand_total or Decimal("0") for b in bills), Decimal("0"))

@@ -18,7 +18,7 @@ from app.models.customer import Customer
 from app.models.commission_agent import CommissionAgent
 from app.models.customer_bill import CustomerBill, CustomerBillLine
 from app.models.customer_order import CustomerOpenLine, CustomerOrder, CustomerOrderLine, CustomerOrderPlacement
-from app.services.customer_selling.marking import notes_for_bill
+from app.services.customer_selling.marking import join_notes, notes_for_bill, stage_customer_notes, visible_staff_mark
 from app.schemas.customer_order import (
     CancelRequest,
     EditBillIn,
@@ -186,13 +186,15 @@ def serialize_customer_bill(
         if party.city_id:
             city = db.get(City, party.city_id)
             city_name = city.name if city else None
+    customer_notes = notes_for_bill(db, bill)
     return CustomerBillOut(
         id=bill.id,
         bill_number=bill.bill_number,
         grand_total=format(bill.grand_total, "f"),
         narration=bill.narration,
         narration_show_to_customer=bool(getattr(bill, "narration_show_to_customer", False)),
-        customer_markings=notes_for_bill(db, bill),
+        customer_marking=join_notes(customer_notes) or None,
+        customer_markings=customer_notes,
         customer_id=bill.customer_id,
         gst_enabled=bool(bill.gst_enabled),
         gst_rate_percent=format(bill.gst_rate_percent or 0, "f"),
@@ -325,6 +327,7 @@ def get_customer_order_detail(
                     id=int(order["placement_id"]),
                     status="open",
                     customer_notes=_visible_note(order.get("customer_notes")),
+                    order_source=order.get("order_source"),
                     placed_at=order["placed_at"],
                     display_date=order["placed_at"],
                     display_name=f"Order #{order['placement_id']}",
@@ -343,6 +346,10 @@ def get_customer_order_detail(
                     ],
                 )
             )
+        confirmed = db.query(CustomerOrder).filter(
+            CustomerOrder.customer_id == customer_id, CustomerOrder.bucket == "open", CustomerOrder.is_open.is_(True)
+        ).first()
+        open_notes = stage_customer_notes(db, [customer_id], "open").get(customer_id, [])
         return CustomerOrderDetail(
             id=received.id if received else 0,
             customer_id=customer_id,
@@ -350,6 +357,8 @@ def get_customer_order_detail(
             bucket="open",
             open_lines=lines_out,
             placements=waiting,
+            marking=visible_staff_mark(db, confirmed, open_notes),
+            customer_marking=join_notes(open_notes) or None,
             **_party_fields(db, customer),
         )
 
@@ -406,6 +415,7 @@ def get_customer_order_detail(
                 id=p.id,
                 status=p.status,
                 customer_notes=_visible_note(p.customer_notes),
+                order_source=p.order_source,
                 cancel_reason=p.cancel_reason,
                 placed_at=p.placed_at,
                 display_date=p.placed_at,
@@ -485,6 +495,7 @@ def get_customer_order_detail(
             bills_out.append(serialize_customer_bill(
                 db, b, blines, addon_by_cid, products_by_id=products_by_id, agent_names=agent_names,
             ))
+    stage_notes = stage_customer_notes(db, [customer_id], "received").get(customer_id, []) if bucket == "received" else []
     return CustomerOrderDetail(
         id=order.id,
         customer_id=customer_id,
@@ -492,6 +503,8 @@ def get_customer_order_detail(
         bucket=bucket,
         placements=pl_out,
         bills=bills_out,
+        marking=visible_staff_mark(db, order, stage_notes) if bucket == "received" else None,
+        customer_marking=join_notes(stage_notes) or None,
         **_party_fields(db, customer),
     )
 

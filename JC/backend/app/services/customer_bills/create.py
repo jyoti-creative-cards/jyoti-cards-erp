@@ -77,6 +77,7 @@ def process_customer_bill(
     on_commission_agent: Optional[bool] = None,
     confirm_duplicate: bool = True,
     show_to_customer: bool = False,
+    customer_marking: Optional[str] = None,
 ) -> CustomerBill:
     ship_lines = [ln for ln in lines_in if int(ln.get("quantity_to_ship") or 0) > 0]
     if not ship_lines:
@@ -237,7 +238,14 @@ def process_customer_bill(
     db.flush()
 
     grand = Decimal(str(totals.get("rounded_grand_total") or totals["grand_total"]))
-    from app.services.customer_selling.marking import clean_mark, live_order_marking
+    from app.services.customer_selling.marking import clean_mark, customer_marking_for_new_bill, live_order_marking
+
+    if customer_marking is not None:
+        printed_mark = clean_mark(customer_marking) or ""
+    elif selected_ids or any(int(x["catalog_product_id"]) not in direct_ids for x in bill_items):
+        printed_mark = customer_marking_for_new_bill(db, customer_id, selected_ids)
+    else:
+        printed_mark = ""
 
     carried_mark = None
     live_order = None
@@ -267,6 +275,7 @@ def process_customer_bill(
         narration=narration,
         narration_show_to_customer=bool(show_to_customer) and bool(clean_mark(narration)),
         source_placement_ids=selected_ids or None,
+        customer_marking=printed_mark,
         gst_enabled=gst_enabled,
         gst_rate_percent=gst_rate_percent,
         discount_percent=overall_discount_percent,

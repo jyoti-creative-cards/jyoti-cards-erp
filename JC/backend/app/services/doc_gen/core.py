@@ -129,17 +129,10 @@ def source_order_for_customer(db: Session, customer_id: int, product_ids: list[i
     return seen[0].placed_at, ", ".join(names[:3]) or None
 
 
-def _visible_order_note(notes: str | None) -> str | None:
-    from app.services.customer_selling.marking import clean_mark
+def _visible_order_note(placement, order) -> str | None:
+    from app.services.customer_selling.marking import placement_customer_marking
 
-    return clean_mark(notes)
-
-
-def _bill_customer_notes(db: Session, bill) -> str | None:
-    from app.services.customer_selling.marking import notes_for_bill
-
-    notes = notes_for_bill(db, bill)
-    return " · ".join(notes) if notes else None
+    return placement_customer_marking(placement, order)
 
 
 def customer_order_source_line(db: Session, placement: CustomerOrderPlacement) -> str:
@@ -256,7 +249,7 @@ def generate_customer_order_document(db: Session, placement_id: int) -> str | No
         customer_city=_card_or_live(view, party.get("city_name"), city_name),
         lines=pdf_lines,
         image_urls={},
-        customer_notes=_visible_order_note(placement.customer_notes),
+        customer_notes=_visible_order_note(placement, order),
         placed_at=view.get("display_date") or placement.placed_at,
         outstanding=outstanding,
         source_line=customer_order_source_line(db, placement),
@@ -367,6 +360,9 @@ def generate_customer_bill_document(
         if card.get("our_product_id"):
             ln["our_product_id"] = card["our_product_id"]
             ln["name"] = card["our_product_id"]
+        elif ln.get("our_product_id") and str(ln.get("name") or "").startswith(f"{ln['our_product_id']} · "):
+            # Product markings stay off the invoice.
+            ln["name"] = ln["our_product_id"]
         for addon in ln.get("addons") or []:
             if not isinstance(addon, dict) or not addon.get("addon_product_id"):
                 continue
@@ -405,9 +401,10 @@ def generate_customer_bill_document(
         if agent and not agent.deleted_at:
             agent_name = agent.name
             agent_phone = agent.phone
-    from app.services.product_markings import party_bill_narration
+    from app.services.customer_selling.marking import bill_customer_marking
 
-    party_narration = party_bill_narration(db, bill)
+    # Only the customer marking prints. Staff and product markings stay internal.
+    party_narration = bill_customer_marking(db, bill)
     pdf = render_customer_bill_pdf(
         bill_id=bill.id,
         order_id=bill.placement_id or bill.id,
@@ -424,7 +421,7 @@ def generate_customer_bill_document(
         totals=totals,
         generated_at=bill.created_at or datetime.now(timezone.utc),
         invoice_date=bill_invoice_date(bill),
-        customer_notes=_bill_customer_notes(db, bill),
+        customer_notes=None,
         narration=party_narration,
         item_image_urls=None,
         order_created_at=order_at,
@@ -440,7 +437,7 @@ def generate_customer_bill_document(
     if persist and copies == 1 and with_labels and not copy_label:
         stamped = dict(bill.totals_json or {})
         stamped["print_copies"] = 1
-        stamped["header_narration"] = 1
+        stamped["header_narration"] = 2
         stamped["pay_qr_rev"] = 3
         stamped["printed_narration"] = party_narration
         bill.totals_json = stamped

@@ -211,42 +211,37 @@ def _draw_header(
     return top
 
 
-def _own_mark(value: str | None) -> str:
-    """A stored join keeps only the last marking."""
-    latest = ""
-    for piece in str(value or "").split("·"):
-        text = " ".join(piece.split())
-        if text:
-            latest = text
-    return latest
-
-
 def _draw_narration_banner(c: canvas.Canvas, narration: str | None) -> float:
-    """Yellow narration at the top left. Returns how far the header must move down."""
-    text = _txt(_own_mark(narration), 180)
+    """Yellow customer marking at the top left. Returns how far the header must move down."""
+    from app.services.pdf_documents.unicode_text import UNICODE_FONT, clean_text, draw_text, font_for, text_width, wrap_text
+
+    text = clean_text(narration, 400)
     if not text:
         return 0.0
-    font = "Helvetica-Bold"
-    size = 10
+    font = font_for(text)
+    size = 10.0
     max_w = 190.0
-    lines = _wrap(c, text, font, size, max_w)[:2]
+    lines = wrap_text(text, font, size, max_w)
+    while len(lines) > 4 and size > 7.5:
+        size -= 0.5
+        lines = wrap_text(text, font, size, max_w)
+    lines = lines[:6]
     if not lines:
         return 0.0
-    line_h = 12.0
+    line_h = size + (4.0 if font == UNICODE_FONT else 2.0)
     pad_x = 5.0
     pad_y = 3.0
     block_h = pad_y * 2 + line_h * len(lines)
     top = 12.0
-    width = max(c.stringWidth(line, font, size) for line in lines) + pad_x * 2
+    width = max(text_width(line, font, size) for line in lines) + pad_x * 2
     c.setFillColorRGB(1, 0.93, 0.45)
     c.setStrokeColorRGB(0.72, 0.42, 0.05)
     c.setLineWidth(0.8)
     c.rect(LEFT, _y(top + block_h), width, block_h, fill=1, stroke=1)
     c.setFillColorRGB(0.55, 0.05, 0.02)
-    c.setFont(font, size)
     text_top = top + pad_y + size
     for line in lines:
-        c.drawString(LEFT + pad_x, _y(text_top), line)
+        draw_text(c, LEFT + pad_x, _y(text_top), line, font, size)
         text_top += line_h
     c.setFillColorRGB(0, 0, 0)
     # Creation date is drawn at 32. Keep it under the banner.

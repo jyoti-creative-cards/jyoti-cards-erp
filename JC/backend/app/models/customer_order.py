@@ -23,6 +23,8 @@ class CustomerOrder(Base):
     is_open: Mapped[bool] = mapped_column(nullable=False, default=True, server_default="true")
     marking: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     customer_marking: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Set when staff type the customer marking. Empty string means staff cleared it.
+    customer_marking_override: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     marking_show_to_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

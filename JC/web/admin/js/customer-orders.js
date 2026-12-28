@@ -48,6 +48,9 @@ const CustomerOrders = (() => {
   let additionalCharges = [{ name: "", amount: "" }];
   let billSeriesId = "";
   let customerNotes = "";
+  let customerNotesStart = "";
+  let customerNotesFixed = false;
+  const CUSTOMER_MARK_STYLE = "background:#fff7ed;border:1px solid #f97316;font-weight:800;color:#9a3412;";
   let narration = "";
   let markEdit = null;
   let previewTotals = null;
@@ -156,6 +159,8 @@ const CustomerOrders = (() => {
   let billEditSearchPending = false;
   let billEditTimer = null;
   let offlineNotes = "";
+  let offlineCustomerMark = "";
+  let offlineCustomerMarkStart = "";
   let offlinePlacedOn = "";
   let offlinePreview = null;
   let offlineBusy = false;
@@ -588,6 +593,50 @@ const CustomerOrders = (() => {
     setTimeout(() => document.getElementById("co-mark-box")?.focus(), 30);
   }
 
+  function attrEsc(value) {
+    return ctx.esc(value || "").replace(/"/g, "&quot;");
+  }
+
+  function customerMarkOf(row) {
+    return OrderDeskLogic.customerMarkOf(row);
+  }
+
+  function openCustomerMark(customerId, billIds, stage, text) {
+    const cid = Number(customerId);
+    const billList = String(billIds || "").split(",").filter(Boolean).map(Number);
+    markEdit = {
+      kind: "customer",
+      customerId: cid,
+      billIds: billList,
+      stage: stage || null,
+      text: text || "",
+      key: "customer:" + cid + ":" + billList.join(","),
+    };
+    ctx.openDetail?.(
+      "Customer marking",
+      `<textarea id="co-mark-box" class="input" rows="4" placeholder="What the customer asked for" style="width:100%;${CUSTOMER_MARK_STYLE}">${ctx.esc(text || "")}</textarea>
+      <p style="margin:6px 0 0;font-size:12px;color:#9a3412;">Prints on the bill.</p>
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" onclick="CustomerOrders.saveTileMark(false)">Save</button>
+        <button type="button" class="btn btn-danger" onclick="CustomerOrders.saveTileMark(true)">Delete</button>
+        <button type="button" class="btn btn-secondary" onclick="App.closeDetail?.()">Cancel</button>
+      </div>`,
+      "",
+      "sm"
+    );
+    setTimeout(() => document.getElementById("co-mark-box")?.focus(), 30);
+  }
+
+  function customerMarkStrip(text, customerId, billIds, stage, label) {
+    const value = String(text || "").trim();
+    const open = `event.stopPropagation();CustomerOrders.openCustomerMark(${Number(customerId)},'${billIds || ""}','${stage || ""}',this.dataset.cust)`;
+    const data = `data-cust="${attrEsc(value)}"`;
+    if (!value) {
+      return `<button type="button" ${data} class="btn btn-secondary btn-sm" style="margin:8px 14px 0;" onclick="${open}">${ctx.esc(label ? label + ": add customer marking" : "Add customer marking")}</button>`;
+    }
+    return `<button type="button" ${data} style="display:block;width:calc(100% - 28px);margin:8px 14px 0;padding:10px 12px;border-radius:8px;font-size:15px;text-align:left;cursor:pointer;${CUSTOMER_MARK_STYLE}" onclick="${open}">${ctx.esc((label ? label + " · " : "") + "Customer: " + value)}</button>`;
+  }
+
   function cancelTileMark() {
     markEdit = null;
     App.closeDetail?.();
@@ -602,14 +651,27 @@ const CustomerOrders = (() => {
     try {
       await ctx.api(`/customer-orders/customer/${target.customerId}/marking`, {
         method: "PATCH",
-        body: JSON.stringify({ kind: "marking", text, bill_ids: target.billIds || [] }),
+        body: JSON.stringify({
+          kind: target.kind || "marking",
+          text,
+          bill_ids: target.billIds || [],
+          stage: target.stage || null,
+        }),
       }, 0);
       markEdit = null;
       ctx.invalidateCache?.("/customer-orders");
       ctx.invalidateCache?.("/freight-agents");
-      ctx.toast(remove ? "Marking deleted" : "Marking saved", "success");
-      if (currentBucket === "dispatch") await loadDispatch();
+      const what = target.kind === "customer" ? "Customer marking" : "Marking";
+      ctx.toast(remove ? `${what} deleted` : `${what} saved`, "success");
+      if (isDispatchBucket()) await loadDispatch();
       else await loadList(true);
+      if (target.kind === "customer" && !isDispatchBucket() && currentOrder && Number(currentOrder.customer_id) === target.customerId) {
+        const fresh = await ctx.api(`/customer-orders/customer/${target.customerId}?bucket=${currentOrder.bucket || currentBucket}`, {}, 0);
+        if (fresh) {
+          currentOrder = fresh;
+          renderDetail();
+        }
+      }
       if (!document.getElementById("view-order-desk")?.classList.contains("hidden")) {
         await OrderDesk.reload?.();
       }
@@ -635,7 +697,16 @@ const CustomerOrders = (() => {
   }
 
   function tileMarkHtml(o) {
-    const orderMark = markStrip((o && o.marking) || "", o.customer_id, "");
+    let customerMark = "";
+    if (o.bucket === "received" || o.bucket === "open") {
+      customerMark = customerMarkStrip(customerMarkOf(o), o.customer_id, "", o.bucket);
+    } else if (o.bucket === "billed") {
+      const chips = (Array.isArray(o.bills) ? o.bills : []).filter(b => b && b.bill_id);
+      customerMark = chips
+        .map(b => customerMarkStrip(b.customer_marking, o.customer_id, String(b.bill_id), "", chips.length > 1 ? `Bill ${b.bill_number || b.bill_id}` : ""))
+        .join("");
+    }
+    const orderMark = customerMark + markStrip((o && o.marking) || "", o.customer_id, "");
     const bills = (Array.isArray(o && o.bills) ? o.bills : [])
       .filter(b => b && b.narration && b.bill_id)
       .map(b => markStrip(b.narration, o.customer_id, String(b.bill_id), `Bill ${b.bill_number || b.bill_id}: ${onlyMark(b.narration)}`))
@@ -644,7 +715,17 @@ const CustomerOrders = (() => {
   }
 
   function parcelMarkHtml(p) {
-    return markStrip((p && p.marking) || "", p.customer_id, String(p.bill_id || ""));
+    return customerMarkStrip(customerMarkOf(p), p.customer_id, String(p.bill_id || ""), "")
+      + markStrip((p && p.marking) || "", p.customer_id, String(p.bill_id || ""));
+  }
+
+  function placementNoteHtml(p) {
+    const text = staffNote(p && p.customer_notes);
+    if (!text) return "";
+    if (OrderDeskLogic.isPortal(p.order_source)) {
+      return `<div style="margin-top:6px;padding:8px 10px;border-radius:6px;font-size:15px;${CUSTOMER_MARK_STYLE}">Customer: ${ctx.esc(text)}</div>`;
+    }
+    return markingBanner(text);
   }
 
   function staffNote(text) {
@@ -668,7 +749,7 @@ const CustomerOrders = (() => {
   function orderMarkingForProduct(orders, productId) {
     const html = (orders || [])
       .filter(order => (order.lines || []).some(ln => Number(ln.catalog_product_id) === Number(productId)))
-      .map(order => markingBanner(order.customer_notes))
+      .map(order => placementNoteHtml(order))
       .join("");
     return html;
   }
@@ -963,6 +1044,7 @@ const CustomerOrders = (() => {
           ${when ? `<div class="ord-order-card-time">${ctx.esc(when)}</div>` : ""}
         </div>
         ${p.created_by ? `<div style="margin:0 14px 8px;padding:8px 10px;border-radius:10px;background:#dcfce7;color:#166534;font-weight:800;">Created by ${ctx.esc(p.created_by)}</div>` : ""}
+        ${customerMarkOf(p) ? `<div style="margin:0 14px 8px;padding:8px 10px;border-radius:8px;${CUSTOMER_MARK_STYLE}">Customer: ${ctx.esc(customerMarkOf(p))}</div>` : ""}
       </div>`;
     }).join("");
     if (openParcelId) renderOpenParcel();
@@ -1497,7 +1579,7 @@ const CustomerOrders = (() => {
           const bits = (p.lines || []).map(ln => `${ctx.esc(ln.our_product_id)} × ${ln.quantity} · stock ${ln.stock ?? 0}`).join(", ");
           return `<div style="margin:0 0 8px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;">
             <div style="font-size:13px;">${ctx.fmtWhen ? ctx.fmtWhen(p.placed_at) : (ctx.fmtDay ? ctx.fmtDay(p.placed_at) : "")} · ${bits}</div>
-            ${markingBanner(p.customer_notes)}
+            ${placementNoteHtml(p)}
           </div>`;
         }).join("")}
       </div>` : "";
@@ -1510,6 +1592,7 @@ const CustomerOrders = (() => {
           <button class="btn btn-secondary btn-sm" onclick="CustomerOrders.openEditFromOpen()">Edit order</button>
           <button class="btn btn-danger btn-sm" onclick="CustomerOrders.cancelCustomerOpen(${detailCustomerId})">Cancel entire order</button>
         </div>` : ""}
+        ${canBill ? `<div style="margin:0 0 12px;">${customerMarkStrip(currentOrder.customer_marking, detailCustomerId, "", "open")}</div>` : ""}
         ${waitingHtml}
         <div class="ord-hub-list">${lines.length ? lines.map(line => HubUI.partyCard({
           title: ctx.esc(line.our_product_id) + (line.marking ? ` <span class="marking-flag">${ctx.esc(line.marking)}</span>` : ""),
@@ -1594,7 +1677,7 @@ const CustomerOrders = (() => {
         const receiptBit = b.transport_receipt_number ? ` · Rcpt ${ctx.esc(b.transport_receipt_number)}` : "";
         return HubUI.partyCard({
           title: b.display_name || `Bill ${b.bill_number}`,
-          meta: `${fmtPrice(b.grand_total)} · ${ctx.fmtDate(b.created_at || b.display_date || b.bill_date)}${b.created_by_name ? ` · ${ctx.esc(b.created_by_name)}` : ""}${modeLbl ? ` · ${modeLbl}` : ""}${chargeBit}${receiptBit}${(b.additional_charges || []).filter(c => Number(c.amount) > 0).map(c => ` · ${ctx.esc(c.name)} ${fmtPrice(c.amount)}`).join("")}${b.status && b.status !== "open" ? ` · ${ctx.esc(b.status)}` : ""}${b.narration ? `<div style="margin-top:2px;">${ctx.esc(onlyMark(b.narration))}</div>` : ""}`,
+          meta: `${fmtPrice(b.grand_total)} · ${ctx.fmtDate(b.created_at || b.display_date || b.bill_date)}${b.created_by_name ? ` · ${ctx.esc(b.created_by_name)}` : ""}${modeLbl ? ` · ${modeLbl}` : ""}${chargeBit}${receiptBit}${(b.additional_charges || []).filter(c => Number(c.amount) > 0).map(c => ` · ${ctx.esc(c.name)} ${fmtPrice(c.amount)}`).join("")}${b.status && b.status !== "open" ? ` · ${ctx.esc(b.status)}` : ""}${canWrite ? customerMarkStrip(customerMarkOf(b), detailCustomerId, String(b.id), "") : (customerMarkOf(b) ? `<div style="margin-top:2px;color:#9a3412;font-weight:700;">Customer: ${ctx.esc(customerMarkOf(b))}</div>` : "")}${b.narration ? `<div style="margin-top:2px;">${ctx.esc(onlyMark(b.narration))}</div>` : ""}`,
           pillHtml: "",
           primaryLabel: canEditBill ? "Edit" : "Print",
           primaryOnclick: canEditBill
@@ -1619,7 +1702,8 @@ const CustomerOrders = (() => {
           <button class="btn btn-primary btn-sm" onclick="CustomerOrders.confirmOrder(${detailCustomerId})">✓ Confirm order</button>
           <button class="btn btn-secondary btn-sm" onclick="CustomerOrders.openOfflineWizard(${detailCustomerId})">Edit / add items</button>
           <button class="btn btn-danger btn-sm" onclick="CustomerOrders.cancelEntireReceived(${detailCustomerId})">Cancel entire order</button>
-        </div>` : ""}
+        </div>
+        <div style="margin:0 0 12px;">${customerMarkStrip(currentOrder.customer_marking, detailCustomerId, "", "received")}</div>` : ""}
         <div class="ord-hub-list">${placements.length ? placements.map(p => {
         const active = (p.lines || []).filter(ln => ln.status === "active");
         const canEdit = canWrite && p.status === "received" && active.length > 0;
@@ -1652,7 +1736,7 @@ const CustomerOrders = (() => {
         if (ctx.isAdmin?.()) more.push({ label: "Void (recycle bin)", onclick: `CustomerOrders.voidPlacement(${p.id})`, danger: true });
         return HubUI.partyCard({
           title: p.display_name || `Order #${p.id}`,
-          meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
+          meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? (OrderDeskLogic.isPortal(p.order_source) ? `<div style="margin-top:4px;color:#9a3412;font-weight:700;">Customer: ${ctx.esc(staffNote(p.customer_notes))}</div>` : `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>`) : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
           pillHtml: p.cancel_reason ? HubUI.pill("Cancelled", "danger") : "",
           primaryLabel: canEdit ? "Edit" : null,
           primaryOnclick: canEdit ? `CustomerOrders.openEditPlacement(${p.id})` : "",
@@ -1685,7 +1769,7 @@ const CustomerOrders = (() => {
       </tbody></table>`;
       return HubUI.partyCard({
         title: p.display_name || `Placement #${p.id}`,
-        meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>` : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
+        meta: `${ctx.fmtDay(p.display_date)}${staffNote(p.customer_notes) ? (OrderDeskLogic.isPortal(p.order_source) ? `<div style="margin-top:4px;color:#9a3412;font-weight:700;">Customer: ${ctx.esc(staffNote(p.customer_notes))}</div>` : `<div style="margin-top:4px;color:#b91c1c;font-weight:700;">${ctx.esc(staffNote(p.customer_notes))}</div>`) : ""}${p.cancel_reason ? `<div style="color:var(--danger);margin-top:2px;">Cancelled: ${ctx.esc(p.cancel_reason)}</div>` : ""}`,
         pillHtml: currentBucket === "cancelled" || p.cancel_reason || p.status === "cancelled"
           ? HubUI.pill("Cancelled", "danger")
           : HubUI.pill(currentBucket === "closed" || p.status === "closed" ? "Closed" : "History", "muted"),
@@ -1803,7 +1887,8 @@ const CustomerOrders = (() => {
     offlineStep = 2;
     offlineCustomerId = currentOrder.customer_id;
     offlineCustomerName = currentOrder.customer_name || currentOrder.customer_label || "";
-    offlineNotes = staffNote(p.customer_notes);
+    offlineNotes = OrderDeskLogic.isPortal(p.order_source) ? (currentOrder.marking || "") : staffNote(p.customer_notes);
+    offlineCustomerMark = offlineCustomerMarkStart = currentOrder.customer_marking || "";
     offlinePreview = null;
     offlineBusy = false;
     offlineSearchQuery = "";
@@ -1993,7 +2078,10 @@ const CustomerOrders = (() => {
         </tr></thead>
         <tbody>${linesHtml}</tbody>
       </table>
-      <label class="label" style="margin-top:16px;">Marking</label>
+      <label class="label" style="margin-top:16px;">Customer marking</label>
+      <textarea id="co-confirm-cust" class="input" rows="2" data-start="${attrEsc(detail.customer_marking || "")}" placeholder="What the customer asked for" style="${CUSTOMER_MARK_STYLE}">${ctx.esc(detail.customer_marking || "")}</textarea>
+      <p style="margin:4px 0 0;font-size:12px;color:#9a3412;">Prints on the bill.</p>
+      <label class="label" style="margin-top:12px;">Marking (staff only)</label>
       <textarea id="co-confirm-mark" class="input" rows="3" style="background:#fee2e2;border:1px solid #dc2626;font-weight:800;color:#b91c1c;">${ctx.esc(currentMark)}</textarea>
       <div style="margin-top:16px;display:flex;flex-direction:column;gap:8px;">
         <button class="btn btn-primary" onclick="CustomerOrders._doConfirm(${cid});App.closeDetail?.()">✓ Confirm order</button>
@@ -2007,6 +2095,10 @@ const CustomerOrders = (() => {
   async function _doConfirm(cid) {
     const markBox = document.getElementById("co-confirm-mark");
     const body = markBox ? { marking: markBox.value || "" } : {};
+    const custBox = document.getElementById("co-confirm-cust");
+    if (custBox && custBox.value.trim() !== String(custBox.dataset.start || "").trim()) {
+      body.customer_marking = custBox.value.trim();
+    }
     ctx.showLoading?.();
     try {
       await ctx.api(`/customer-orders/customer/${cid}/confirm`, { method: "POST", body: JSON.stringify(body) }, 0);
@@ -2242,6 +2334,7 @@ const CustomerOrders = (() => {
       gst_enabled: gstEnabled,
       gst_rate_percent: Number(gstRate) || 18,
       narration: narration.trim() || null,
+      customer_marking: String(customerNotes || "").trim(),
       additional_charges: extra,
       catalogs,
       force_credit_override: !!forceCreditOverride,
@@ -2413,7 +2506,8 @@ const CustomerOrders = (() => {
       packagingCharges = "";
       additionalCharges = [{ name: "", amount: "" }];
       billSeriesId = defaultBillSeriesId(billSeries);
-      customerNotes = pctx.customer_marking || "";
+      customerNotes = customerNotesStart = customerMarkOf(pctx);
+      customerNotesFixed = !!pctx.customer_marking_fixed;
       narration = "";
       dueCatalogs = [];
       pickedCatalogs = {};
@@ -2582,7 +2676,8 @@ const CustomerOrders = (() => {
       billSeriesId = bill.bill_series_id != null ? String(bill.bill_series_id) : "";
       editBillNumber = bill.bill_number || "";
       billDate = bill.bill_date ? String(bill.bill_date).slice(0, 10) : localToday();
-      customerNotes = "";
+      customerNotes = customerNotesStart = customerMarkOf(bill);
+      customerNotesFixed = true;
       narration = onlyMark(bill.narration || "");
       billEditSearch = "";
       billEditProducts = [];
@@ -2944,7 +3039,7 @@ const CustomerOrders = (() => {
             <input type="checkbox" ${on ? "checked" : ""} onchange="CustomerOrders.toggleBillOrder(${order.placement_id}, this.checked)" />
             ${ctx.esc(when)} · ${bits}
           </label>
-          ${markingBanner(order.customer_notes)}
+          ${placementNoteHtml(order)}
         </div>`;
       }).join("")}` : "";
     const linesHtml = processLines.map((ln, i) => {
@@ -3027,7 +3122,10 @@ const CustomerOrders = (() => {
         <input type="checkbox" ${gstEnabled ? "checked" : ""} onchange="CustomerOrders.setGst(this.checked)" /> GST
         ${gstEnabled ? `<input class="input" style="width:80px;" value="${ctx.esc(gstRate)}" oninput="CustomerOrders.setGstRate(this.value)" />` : ""}
       </label>
-      <label class="label">Marking</label>
+      <label class="label" style="margin-top:10px;">Customer marking</label>
+      <textarea id="co-bill-cust" class="input" rows="2" placeholder="What the customer asked for" style="${CUSTOMER_MARK_STYLE}" oninput="CustomerOrders.setCustomerMark(this.value)">${ctx.esc(customerNotes || "")}</textarea>
+      <p style="margin:4px 0 8px;font-size:12px;color:#9a3412;">Prints on the bill.</p>
+      <label class="label">Marking (staff only)</label>
       <textarea id="co-bill-mark" class="input" rows="3" data-latest="${ctx.esc(processContext?.latest_marking || "")}" style="background:#fee2e2;border:1px solid #dc2626;font-weight:800;color:#b91c1c;" oninput="CustomerOrders.setNarration(this.value)">${ctx.esc(narration)}</textarea>
       <p style="margin:4px 0 0;font-size:12px;color:var(--muted);">Ctrl+Z repeats the latest marking.</p>
     `;
@@ -3340,6 +3438,12 @@ const CustomerOrders = (() => {
   }
 
   function setNarration(v) { narration = v; }
+  function setCustomerMark(v) { customerNotes = v || ""; }
+  function syncCustomerMark() {
+    if (editBillId || customerNotesFixed) return;
+    if (String(customerNotes || "").trim() !== String(customerNotesStart || "").trim()) return;
+    customerNotes = customerNotesStart = OrderDeskLogic.selectedCustomerMark(billableOrders, selectedPlacementIds);
+  }
   function setEditBillNumber(v) { editBillNumber = v || ""; }
   function setBillDate(v) { billDate = v || localToday(); renderWizardTotalsBar(); }
   function setAddCharge(i, field, val) { if (additionalCharges[i]) additionalCharges[i][field] = val; renderWizardTotalsBar(); }
@@ -3354,6 +3458,7 @@ const CustomerOrders = (() => {
     }
     if (!editBillId && billableOrders.length) {
       applySelectedOrders();
+      syncCustomerMark();
       renderProcessWizard();
     }
   }
@@ -3361,6 +3466,7 @@ const CustomerOrders = (() => {
   function toggleAllBillOrders(checked) {
     selectedPlacementIds = checked ? billableOrders.map(o => Number(o.placement_id)) : [];
     if (!editBillId) applySelectedOrders();
+    syncCustomerMark();
     renderProcessWizard();
   }
 
@@ -3925,6 +4031,7 @@ const CustomerOrders = (() => {
     offlineSearchResults = [];
     offlinePicked = null;
     offlineNotes = "";
+    offlineCustomerMark = offlineCustomerMarkStart = "";
     offlinePlacedOn = localToday();
     offlinePreview = null;
     offlineReview = false;
@@ -4017,6 +4124,7 @@ const CustomerOrders = (() => {
       <p style="margin:0 0 8px;font-size:13px;color:var(--muted);">Check this order, then save.</p>
       <p style="margin:0 0 12px;"><strong>${ctx.esc(offlineCustomerName || "")}</strong></p>
       <p style="margin:0 0 12px;font-size:13px;">${ctx.esc(offlinePlacedOn || "")}</p>
+      ${offlineCustomerMark ? `<p style="margin:0 0 12px;color:#9a3412;font-weight:700;">Customer: ${ctx.esc(offlineCustomerMark)}</p>` : ""}
       ${offlineNotes ? `<p style="margin:0 0 12px;color:#b91c1c;font-weight:700;">${ctx.esc(offlineNotes)}</p>` : ""}
       <table class="data"><thead><tr><th>Item</th><th>Qty</th><th>Rate</th></tr></thead><tbody>
         ${lines.map(l => `<tr><td>${ctx.esc(l.our_product_id)}</td><td>${l.quantity}</td><td>${fmtPrice(l.selling_price)}</td></tr>`).join("")}
@@ -4035,7 +4143,9 @@ const CustomerOrders = (() => {
   }
 
   function buildOfflineBody() {
+    const cust = (offlineCustomerMark || "").trim();
     return {
+      ...(cust !== (offlineCustomerMarkStart || "").trim() ? { customer_marking: cust } : {}),
       lines: offlineLines.filter(l => Number(l.quantity) > 0).map(l => ({
         catalog_product_id: l.catalog_product_id,
         quantity: Number(l.quantity),
@@ -4140,11 +4250,14 @@ const CustomerOrders = (() => {
           <input id="co-order-date" type="date" class="input" value="${ctx.esc(offlinePlacedOn || localToday())}" onchange="CustomerOrders.setOfflinePlacedOn(this.value)" />
         </div>
         <div>
-          <label class="label">Marking</label>
+          <label class="label">Marking (staff only)</label>
           <input id="co-order-note" class="input" style="border:2px solid #dc2626;background:#fef2f2;font-weight:700;color:#b91c1c;" placeholder="Hold. Do not bill. Bill after 5 days." value="${ctx.esc(offlineNotes || "")}" oninput="CustomerOrders.setOfflineNotes(this.value)" />
-          <p style="margin:4px 0 0;font-size:12px;color:#b91c1c;">Shown in red on the bill. Use it when the quantity should stay reserved.</p>
+          <p style="margin:4px 0 0;font-size:12px;color:#b91c1c;">Only staff see this. Use it when the quantity should stay reserved.</p>
         </div>
-      </div>`;
+      </div>
+      <label class="label" style="margin-top:12px;">Customer marking</label>
+      <input id="co-order-cust" class="input" style="${CUSTOMER_MARK_STYLE}" placeholder="What the customer asked for" value="${attrEsc(offlineCustomerMark || "")}" oninput="CustomerOrders.setOfflineCustomerMark(this.value)" />
+      <p style="margin:4px 0 0;font-size:12px;color:#9a3412;">Prints on the bill.</p>`;
     footerEl.innerHTML = `
       <button class="btn btn-secondary" onclick="CustomerOrders.closeOfflineWizard()">Cancel</button>
       <button class="btn btn-primary" ${offlineBusy ? "disabled" : ""} onclick="CustomerOrders.submitOffline()">${offlineBusy ? "Saving…" : "Save order"}</button>`;
@@ -4156,13 +4269,15 @@ const CustomerOrders = (() => {
 
   function bookedOrdersHtml(detail) {
     const lines = detail?.open_lines || [];
-    const notes = (detail?.placements || []).map(p => staffNote(p.customer_notes)).filter(Boolean);
-    if (!lines.length && !notes.length) {
+    const notes = (detail?.placements || []).filter(p => !OrderDeskLogic.isPortal(p.order_source)).map(p => staffNote(p.customer_notes)).filter(Boolean);
+    const custNote = detail?.customer_marking || "";
+    if (!lines.length && !notes.length && !custNote) {
       return `<p style="font-size:13px;color:var(--muted);margin:6px 0 10px;">No confirmed order waiting for this customer.</p>`;
     }
     const rows = lines.map(ln => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px solid #fecaca;"><strong>${ctx.esc(ln.our_product_id)}</strong><span>${ln.quantity_open} booked</span></div>`).join("");
     return `<div style="margin:8px 0 12px;padding:8px 10px;background:#fef2f2;border:1px solid #dc2626;border-radius:8px;">
       <strong style="color:#b91c1c;">Already booked. Bill this. Do not make a new order if they only want part of it billed.</strong>
+      ${custNote ? `<div style="color:#9a3412;font-weight:700;margin-top:4px;">Customer: ${ctx.esc(custNote)}</div>` : ""}
       ${notes.length ? `<div style="color:#b91c1c;font-weight:700;margin-top:4px;">${ctx.esc(notes.join(" · "))}</div>` : ""}
       ${rows}
       <button type="button" class="btn btn-primary" style="margin-top:10px;width:100%;" onclick="CustomerOrders.billBookedOrder()">Bill this order</button>
@@ -4216,6 +4331,7 @@ const CustomerOrders = (() => {
   }
 
   function setOfflineNotes(v) { offlineNotes = v || ""; }
+  function setOfflineCustomerMark(v) { offlineCustomerMark = v || ""; }
   function setOfflinePlacedOn(v) { offlinePlacedOn = v || localToday(); }
 
   function onOfflineSearchInput(val) {
@@ -4524,13 +4640,13 @@ const CustomerOrders = (() => {
     _detailCustomerId,
     setShipQty, setLineDisc, setLineNetRate, setDiscToggle, setOverallDisc, skipBillAddon,
     setFreightAgent, setFreightHandler, setFreightCharges, setTransportMode, setTransportReceipt, setPackagingCharges,
-    setGst, setGstRate, setBillSeries, setNarration, setEditBillNumber, setBillDate, setAddCharge, addChargeRow, openCatalogPicker, addPickedCatalog, toggleBillCatalog, setBillCatalogPrice, setCatalogsComplete, focusNextBillItem,
+    setGst, setGstRate, setBillSeries, setNarration, setCustomerMark, setEditBillNumber, setBillDate, setAddCharge, addChargeRow, openCatalogPicker, addPickedCatalog, toggleBillCatalog, setBillCatalogPrice, setCatalogsComplete, focusNextBillItem,
     setOfflinePlacedOn,
     setForceCredit, setBillOnAgent, printDayDuplicates,
     processNext, processBack, submitProcess, backFromBillDuplicate, proceedBillDuplicate, toggleBillOrder, toggleAllBillOrders,
-    confirmOrder, _doConfirm, openTileMark, cancelTileMark, saveTileMark, cancelOpenLine, cancelReceivedLine, cancelBilledLine, cancelPlacement, cancelCustomerOpen, cancelEntireReceived, cancelAllOpen, editOpenLine, editReceivedLine, deleteReceivedLine, openEditPlacement, closeBillLine, cancelBill, voidBill, voidPlacement, openBillDoc, printStoredBill, downloadStoredBill, openBillOnWhatsApp, shareBillWhatsApp, uploadBillQr, resetBillQr,
+    confirmOrder, _doConfirm, openTileMark, openCustomerMark, cancelTileMark, saveTileMark, cancelOpenLine, cancelReceivedLine, cancelBilledLine, cancelPlacement, cancelCustomerOpen, cancelEntireReceived, cancelAllOpen, editOpenLine, editReceivedLine, deleteReceivedLine, openEditPlacement, closeBillLine, cancelBill, voidBill, voidPlacement, openBillDoc, printStoredBill, downloadStoredBill, openBillOnWhatsApp, shareBillWhatsApp, uploadBillQr, resetBillQr,
     openOfflineWizard, closeOfflineWizard, renderOfflineWizard,
-    pickOfflineCustomer, onOfflineCustomerSearch, setOfflineNotes, previewOrder, backFromOrderPreview,
+    pickOfflineCustomer, onOfflineCustomerSearch, setOfflineNotes, setOfflineCustomerMark, previewOrder, backFromOrderPreview,
     onOfflineSearchInput, onOfflineSearchKey, onOfflineQtyKey, toggleOfflineProduct, pickOfflineProduct, removeOfflineLine, skipOfflineAddon,
     setOfflineQty, bumpOfflineQty, offlineNext, offlineBack, submitOffline, backFromDuplicate, proceedDuplicate,
   };

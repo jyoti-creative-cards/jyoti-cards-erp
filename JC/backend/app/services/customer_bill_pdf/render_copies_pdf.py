@@ -146,9 +146,9 @@ def render_copies_pdf(
     images = _load_images(item_image_urls or {})
     photos = _photos_for(item_rows, images)
     grand = totals.get("rounded_grand_total") or totals.get("grand_total") or "0.00"
-    note = _txt(customer_notes, 90)
-    narr = _txt(narration, 180)
-    remarks = "" if not note or note == narr else note
+    # The customer marking prints once, in the yellow banner at the top.
+    narration = narration or customer_notes
+    remarks = ""
     invoice_no = _txt(bill_number, 20) or str(bill_id)
 
     # Header height depends on which party lines we have. Measure it once.

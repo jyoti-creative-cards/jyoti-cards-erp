@@ -23,6 +23,8 @@ class CustomerBill(Base):
     narration: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     narration_show_to_customer: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     source_placement_ids: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    # The only marking printed on the invoice. Null on older bills, which read their orders.
+    customer_marking: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gst_enabled: Mapped[bool] = mapped_column(nullable=False, default=False, server_default="false")
     gst_rate_percent: Mapped[Decimal] = mapped_column(Numeric(6, 2), nullable=False, default=0, server_default="0")
     discount_percent: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 2), nullable=True)

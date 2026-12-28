@@ -1,4 +1,4 @@
-"""A product marking reaches the customer bill only when show to party is on."""
+"""A product marking reaches the customer portal only when show to party is on."""
 
 from datetime import date
 from decimal import Decimal
@@ -10,22 +10,7 @@ from app.db.session import Base
 from app.models.catalog_product import CatalogProduct
 from app.models.product_marking import ProductMarking
 from app.models.vendor import Vendor
-from app.services.product_markings import active_party_flag, list_assignments, narration_for_party, party_shop_marking
-
-
-def test_hidden_marking_stays_off_the_bill():
-    text = narration_for_party("18 nov 1200 ayga", [("18 nov 1200 ayga", False)])
-    assert text == ""
-
-
-def test_shown_marking_is_on_the_bill():
-    text = narration_for_party("", [("18 nov 1200 ayga", True)])
-    assert text == "18 nov 1200 ayga"
-
-
-def test_other_narration_stays_when_marking_is_hidden():
-    text = narration_for_party("Handle with care · 18 nov 1200 ayga", [("18 nov 1200 ayga", False)])
-    assert text == "Handle with care"
+from app.services.product_markings import active_party_flag, list_assignments, party_shop_marking
 
 
 def test_on_product_is_not_the_same_as_show_to_customer():

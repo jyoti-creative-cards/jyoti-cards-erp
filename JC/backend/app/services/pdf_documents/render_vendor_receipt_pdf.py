@@ -138,6 +138,35 @@ def render_vendor_receipt_pdf(
     doc.build(story, onFirstPage=add_page_number, onLaterPages=add_page_number)
     return buf.getvalue()
 
+class _UnicodeNote:
+    """Customer notes that contain Hindi."""
+
+    def __new__(cls, text: str):
+        from reportlab.platypus import Flowable
+
+        from app.services.pdf_documents.unicode_text import draw_text, font_for, wrap_text
+
+        class _Note(Flowable):
+            def wrap(self, avail_w, avail_h):
+                self.width = avail_w
+                self.font = font_for(text)
+                self.lines = wrap_text(text, self.font, 9, avail_w - 16)
+                self.height = 16 + 14 * len(self.lines)
+                return self.width, self.height
+
+            def draw(self):
+                c = self.canv
+                c.setFillColor(colors.HexColor("#fffbeb"))
+                c.rect(0, 0, self.width, self.height, fill=1, stroke=0)
+                c.setFillColor(colors.HexColor("#92400e"))
+                y = self.height - 8 - 10
+                for line in self.lines:
+                    draw_text(c, 8, y, line, self.font, 9)
+                    y -= 14
+
+        return _Note()
+
+
 def render_customer_order_pdf(
     *,
     placement_id: int,
@@ -180,9 +209,16 @@ def render_customer_order_pdf(
         ("ALIGN", (1, 0), (1, -1), "RIGHT"),
         ("LINEABOVE", (0, -1), (-1, -1), 1, colors.HexColor("#334155")),
     ])))
-    if customer_notes:
+    from app.services.pdf_documents.unicode_text import clean_text, needs_unicode
+
+    note_text = clean_text(customer_notes, 500)
+    if note_text and needs_unicode(note_text):
         story.append(Spacer(1, 0.35 * cm))
-        story.append(Paragraph(f"<b>Customer notes:</b> {escape(_safe(customer_notes, 500))}", ParagraphStyle(
+        story.append(_UnicodeNote(f"Customer notes: {note_text}"))
+        story.append(Spacer(1, 8))
+    elif note_text:
+        story.append(Spacer(1, 0.35 * cm))
+        story.append(Paragraph(f"<b>Customer notes:</b> {escape(note_text)}", ParagraphStyle(
             "notes", parent=styles["Normal"], fontSize=9, textColor=colors.HexColor("#92400e"),
             backColor=colors.HexColor("#fffbeb"), borderPadding=8, spaceAfter=8,
         )))

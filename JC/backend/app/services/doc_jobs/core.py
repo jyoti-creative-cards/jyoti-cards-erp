@@ -110,14 +110,14 @@ def bill_pdf_bytes(db: Session, bill_id: int) -> bytes | None:
             return None
         # A stored print from before a freight edit still says the old amount.
         stored_totals = bill.totals_json if isinstance(bill.totals_json, dict) else {}
-        from app.services.product_markings import party_bill_narration
+        from app.services.customer_selling.marking import bill_customer_marking
 
         printed_mark = stored_totals.get("printed_narration")
-        current_mark = party_bill_narration(db, bill)
+        current_mark = bill_customer_marking(db, bill)
         if (
             bill.document_key
             and stored_totals.get("print_copies") == 1
-            and stored_totals.get("header_narration") == 1
+            and stored_totals.get("header_narration") == 2
             and stored_totals.get("pay_qr_rev") == 3
             and printed_mark == current_mark
             and bill_totals_match_columns(bill)

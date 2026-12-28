@@ -174,12 +174,12 @@ const OrderDeskLogic = (() => {
       gst_enabled: !!s.gstEnabled,
       gst_rate_percent: Number(s.gstRate) || 18,
       narration: String(s.narration || "").trim() || null,
-      show_to_customer: !!s.showToCustomer,
       additional_charges: extra,
       catalogs,
       force_credit_override: !!s.forceCreditOverride,
       confirm_duplicate: !!s.confirmDuplicate,
     };
+    if (s.customerMark != null) body.customer_marking = String(s.customerMark).trim();
     if (!s.editBillId) {
       body.bill_series_id = Number(s.billSeriesId);
       body.catalogs_complete = !!s.catalogsComplete;
@@ -236,9 +236,39 @@ const OrderDeskLogic = (() => {
     return "";
   }
 
+  function isPortal(source) {
+    return ["app", "portal", "shop"].includes(String(source || "").trim().toLowerCase());
+  }
+
+  function joinNotes(notes) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of notes || []) {
+      const text = String(raw || "").replace(/\s+/g, " ").trim();
+      if (!text || seen.has(text.toLowerCase())) continue;
+      seen.add(text.toLowerCase());
+      out.push(text);
+    }
+    return out.join(" \u00b7 ");
+  }
+
+  function customerMarkOf(row) {
+    if (!row) return "";
+    const list = Array.isArray(row.customer_markings) ? row.customer_markings.filter(Boolean) : [];
+    return joinNotes(list.length ? list : [row.customer_marking]);
+  }
+
+  function selectedCustomerMark(orders, selectedIds) {
+    const picked = new Set((selectedIds || []).map(Number));
+    return joinNotes((orders || []).slice().reverse()
+      .filter(o => picked.has(Number(o.placement_id)) && isPortal(o.order_source))
+      .map(o => o.customer_notes));
+  }
+
   return {
     calcNetFromDisc, toDay, inDateRange, orderDay, stamp, buttonsFor,
     defaultBillSeriesId, nextBillNumber, billEditable, applySelectedOrders,
     billBody, billError, offlineBody, offlineError,
+    isPortal, joinNotes, customerMarkOf, selectedCustomerMark,
   };
 })();

@@ -108,6 +108,10 @@ def append_or_create_portal_placement(
     order = db.get(CustomerOrder, placement.customer_order_id)
     if order:
         order.updated_at = datetime.now(timezone.utc)
+        if note:
+            from app.services.customer_selling.marking import add_portal_note_to_override
+
+            add_portal_note_to_override(order, note)
     return placement, True
 
 def create_portal_placement(

@@ -225,6 +225,14 @@ def get_bill_detail(
         .order_by(CustomerBillLine.id.asc())
         .all()
     )
+    if bill.document_key and storage_configured():
+        try:
+            from app.services.doc_jobs import bill_pdf_bytes
+
+            bill_pdf_bytes(db, bill.id)
+            db.refresh(bill)
+        except Exception:
+            db.rollback()
     doc_url = presigned_url(bill.document_key) if bill.document_key and storage_configured() else None
     from app.services.document_present import live_product_names
     names = live_product_names(db, [ln.catalog_product_id for ln in lines])

@@ -15,7 +15,6 @@ from app.models.vendor import Vendor
 from app.routers.customer_orders import list_customer_orders
 from app.services.customer_order_flow import confirm_received_order, create_received_placement
 from app.services.customer_selling.marking import set_live_marking, stale_staff_mark, stage_customer_notes
-from app.services.product_markings import party_bill_narration
 
 AUTH = AuthContext(actor_type="admin", actor_id=1, actor_name="Test Admin")
 
@@ -107,18 +106,6 @@ def test_customer_note_and_staff_flag_move_when_the_order_is_confirmed():
     assert rows[0].customer_marking == "Ring the shop"
     assert rows[0].marking == "Pack separately"
     assert rows[0].marking_show_to_customer is False
-    db.close()
-
-
-def test_bill_prints_the_marking_written_on_the_bill():
-    db = _db()
-
-    class Bill:
-        id = 1
-        narration = "YAHI PRINT HOGA BY LOKESH BHAIYA"
-        narration_show_to_customer = False
-
-    assert "YAHI PRINT HOGA BY LOKESH BHAIYA" in party_bill_narration(db, Bill())
     db.close()
 
 

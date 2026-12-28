@@ -120,6 +120,7 @@ def get_process_context(
         latest_marking=ctx.get("latest_marking") or "",
         customer_marking=ctx.get("customer_marking") or "",
         customer_markings=ctx.get("customer_markings") or [],
+        customer_marking_fixed=bool(ctx.get("customer_marking_fixed")),
         marking_show_to_customer=bool(ctx.get("marking_show_to_customer")),
         credit=ctx.get("credit"),
         party_number=getattr(customer, "party_number", None),
@@ -251,6 +252,7 @@ def submit_process_bill(
         bill_series_id=body.bill_series_id,
         narration=body.narration,
         show_to_customer=bool(body.show_to_customer),
+        customer_marking=body.customer_marking,
         actor_type=auth.actor_type,
         actor_id=auth.actor_id,
         actor_name=auth.actor_name,
@@ -490,6 +492,7 @@ def update_bill_endpoint(
             additional_charges=extra,
             narration=body.narration,
             show_to_customer=body.show_to_customer,
+            customer_marking=body.customer_marking,
             actor_type=auth.actor_type,
             actor_id=auth.actor_id,
             actor_name=auth.actor_name,
@@ -622,7 +625,7 @@ def get_bill_document(
     bill = db.get(CustomerBill, bill_id)
     if not bill:
         raise HTTPException(404, "bill not found")
-    if storage_configured() and not bill.document_key:
+    if storage_configured():
         try:
             from app.services.doc_jobs import bill_pdf_bytes
             bill_pdf_bytes(db, bill.id)

@@ -56,10 +56,10 @@ logger = logging.getLogger("jc.shop")
 
 from app.routers.shop.router import router
 
-def _visible_note(value: str | None) -> str | None:
-    from app.services.customer_selling.marking import clean_mark
+def _visible_note(placement: CustomerOrderPlacement, order: CustomerOrder | None) -> str | None:
+    from app.services.customer_selling.marking import placement_customer_marking
 
-    return clean_mark(value)
+    return placement_customer_marking(placement, order)
 
 @router.get("/orders/history", response_model=List[ShopOrderHistoryPublic])
 def list_order_history(
@@ -67,10 +67,11 @@ def list_order_history(
     customer: Customer = Depends(get_current_customer),
 ):
     """All orders this dealer placed (any bucket) — dealer-facing statuses only."""
-    order_ids = [
-        r.id
-        for r in db.query(CustomerOrder.id).filter(CustomerOrder.customer_id == customer.id).all()
-    ]
+    orders_by_id = {
+        r.id: r
+        for r in db.query(CustomerOrder).filter(CustomerOrder.customer_id == customer.id).all()
+    }
+    order_ids = list(orders_by_id)
     if not order_ids:
         return []
     placements = (
@@ -128,9 +129,9 @@ def list_order_history(
                 id=p.id,
                 placed_at=p.placed_at.isoformat(),
                 status=_dealer_status(qty_sum, ship_sum),
-                customer_notes=_visible_note(p.customer_notes),
+                customer_notes=_visible_note(p, orders_by_id.get(p.customer_order_id)),
                 total_amount=format(total, "f"),
-                has_order_document=bool(p.document_key),
+                has_order_document=bool(p.document_key) or bool((p.customer_notes or "").strip()),
                 lines=hist_lines,
             )
         )
@@ -220,7 +221,7 @@ def list_my_orders(
                 id=placement.id,
                 status=state,
                 placed_at=placement.placed_at.isoformat(),
-                customer_notes=_visible_note(placement.customer_notes),
+                customer_notes=_visible_note(placement, order),
                 total_amount=format(total, "f"),
                 items=[
                     PortalOrderItem(

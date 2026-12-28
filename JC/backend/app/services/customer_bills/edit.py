@@ -248,6 +248,7 @@ def edit_customer_bill(
     transport_receipt_number: Optional[str] = None,
     freight_charges_raw: object = None,
     bill_date: date | None = None,
+    customer_marking: Optional[str] = None,
 ) -> CustomerBill:
     """Edit an existing bill (add/remove/change qty) and sync customer order qty."""
     prep = _prepare_edit_bill_totals(
@@ -332,6 +333,10 @@ def edit_customer_bill(
         )
 
     bill.narration = narration
+    if customer_marking is not None:
+        from app.services.customer_selling.marking import clean_mark
+
+        bill.customer_marking = clean_mark(customer_marking) or ""
     if show_to_customer is not None:
         bill.narration_show_to_customer = bool(show_to_customer) and bool(narration)
     bill.document_key = None

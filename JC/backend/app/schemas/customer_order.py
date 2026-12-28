@@ -35,6 +35,7 @@ class CustomerPlacementOut(BaseModel):
     id: int
     status: str
     customer_notes: Optional[str] = None
+    order_source: Optional[str] = None
     cancel_reason: Optional[str] = None
     placed_at: datetime
     display_date: Optional[datetime] = None
@@ -66,6 +67,7 @@ class BilledBillChip(BaseModel):
     grand_total: str
     created_at: Optional[datetime] = None
     narration: Optional[str] = None
+    customer_marking: Optional[str] = None
 
 
 class HubSearchLine(BaseModel):
@@ -135,6 +137,7 @@ class CustomerBillOut(BaseModel):
     grand_total: str
     narration: Optional[str] = None
     narration_show_to_customer: bool = False
+    customer_marking: Optional[str] = None
     customer_markings: List[str] = []
     customer_id: int = 0
     gst_enabled: bool = False
@@ -177,6 +180,8 @@ class CustomerOrderDetail(BaseModel):
     placements: List[CustomerPlacementOut] = []
     open_lines: List[CustomerOpenLineOut] = []
     bills: List[CustomerBillOut] = []
+    marking: Optional[str] = None
+    customer_marking: Optional[str] = None
     party_number: Optional[int] = None
     marker_1: Optional[str] = None
     marker_2: Optional[str] = None
@@ -190,11 +195,13 @@ class TileMarkIn(BaseModel):
     text: str = ""
     bill_ids: List[int] = []
     show_to_customer: Optional[bool] = None
+    stage: Optional[str] = None
 
 
 class ConfirmIn(BaseModel):
     marking: Optional[str] = None
     show_to_customer: Optional[bool] = None
+    customer_marking: Optional[str] = None
 
 
 class CancelRequest(BaseModel):
@@ -241,6 +248,7 @@ class ProcessBillIn(BaseModel):
     bill_series_id: int
     narration: Optional[str] = None
     show_to_customer: bool = False
+    customer_marking: Optional[str] = None
     force_credit_override: bool = False
     bill_date: Optional[date] = None  # backdate; default = today
     on_commission_agent: Optional[bool] = None
@@ -271,6 +279,7 @@ class EditBillIn(BaseModel):
     additional_charges: List[AdditionalChargeIn] = []
     narration: Optional[str] = None
     show_to_customer: Optional[bool] = None
+    customer_marking: Optional[str] = None
     bill_date: Optional[date] = None
     force_credit_override: bool = False
 
@@ -317,6 +326,7 @@ class ProcessContextOut(BaseModel):
     latest_marking: str = ""
     customer_marking: Optional[str] = None
     customer_markings: List[str] = []
+    customer_marking_fixed: bool = False
     marking_show_to_customer: bool = False
     credit: Optional[dict] = None
     party_number: Optional[int] = None
@@ -343,6 +353,7 @@ class OfflineCustomerOrderIn(BaseModel):
     lines: List[OfflineLineIn] = Field(..., min_length=1)
     placed_by_name: Optional[str] = None
     narration: Optional[str] = None
+    customer_marking: Optional[str] = None
     placed_on: Optional[date] = None  # backdate; default = today
     confirm_duplicate: bool = False
     # Legacy bill fields ignored (billing happens via Process Order)

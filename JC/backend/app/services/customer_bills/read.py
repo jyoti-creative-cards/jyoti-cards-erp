@@ -103,6 +103,13 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
             continue
         seen.add(text.casefold())
         notes.append(text)
+    fixed = next(
+        (row for row in sorted(live, key=lambda r: r.bucket != "open") if row.customer_marking_override is not None),
+        None,
+    )
+    if fixed is not None:
+        text = clean_mark(fixed.customer_marking_override)
+        notes = [text] if text else []
     staff = staff_mark_visible(clean_mark(chosen.marking) if chosen is not None else None, notes)
     if staff and chosen is not None:
         placed = (
@@ -124,6 +131,7 @@ def get_process_lines(db: Session, customer_id: int) -> dict:
         "latest_marking": staff or "",
         "customer_marking": notes[0] if notes else "",
         "customer_markings": notes,
+        "customer_marking_fixed": fixed is not None,
         "marking_show_to_customer": show,
         "credit": credit_status(db, customer_id),
     }

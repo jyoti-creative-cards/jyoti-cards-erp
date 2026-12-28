@@ -2883,6 +2883,7 @@ const App = (() => {
   let deskStockTimer = null;
   let deskAsAnshul = false;
   let deskMarking = "";
+  let deskCustomerMark = "";
   let deskPartyData = null;
 
   function deskMarks(c) {
@@ -2942,6 +2943,7 @@ const App = (() => {
       <div style="font-size:20px;font-weight:800;">${esc(p.customer_label || "Customer")}</div>
       <div style="font-size:16px;margin-top:4px;">${esc(p.bill_number || "")}${p.customer_city ? " · " + esc(p.customer_city) : ""}</div>
       ${p.created_by ? `<div style="margin-top:6px;font-weight:800;color:#166534;">Created by ${esc(p.created_by)}</div>` : ""}
+      ${p.customer_marking ? `<div style="margin-top:6px;color:#9a3412;font-weight:800;">Customer: ${esc((p.customer_markings || [p.customer_marking]).join(" · "))}</div>` : ""}
       ${p.marking ? `<div style="margin-top:6px;color:#b91c1c;font-weight:800;">Marking: ${esc(p.marking)}</div>` : ""}
       ${p.dispatch_narration ? `<div style="margin-top:6px;color:#0c4a6e;font-weight:700;">Dispatch: ${esc(p.dispatch_narration)}</div>` : ""}
       <div style="margin-top:6px;font-size:16px;">${esc(modeLbl)}${lines ? " · " + lines : ""}</div>
@@ -2972,6 +2974,7 @@ const App = (() => {
       <div style="font-size:24px;font-weight:800;">${esc(p.customer_label || "Customer")}</div>
       <div style="font-size:18px;margin:6px 0;">${esc(p.bill_number || "")}${p.customer_city ? " · " + esc(p.customer_city) : ""}</div>
       ${p.created_by ? `<div style="margin-top:8px;font-weight:800;color:#166534;font-size:18px;">Created by ${esc(p.created_by)}</div>` : ""}
+      ${p.customer_marking ? `<div style="margin-top:8px;color:#9a3412;font-weight:800;font-size:18px;">Customer: ${esc((p.customer_markings || [p.customer_marking]).join(" · "))}</div>` : ""}
       ${p.marking ? `<div style="margin-top:8px;color:#b91c1c;font-weight:800;font-size:18px;">Marking: ${esc(p.marking)}</div>` : ""}
       ${p.dispatch_narration ? `<div style="margin-top:8px;padding:10px;border-radius:8px;background:#e0f2fe;color:#0c4a6e;font-weight:700;font-size:18px;">Dispatch: ${esc(p.dispatch_narration)}</div>` : ""}
       <div style="margin-top:8px;font-size:18px;">${esc(modeLbl)}${Number(p.freight_charges) > 0 ? " · " + esc(p.freight_charges) : ""}${Number(p.packaging_charges) > 0 ? " · packing " + esc(p.packaging_charges) : ""}</div>
@@ -3183,6 +3186,8 @@ const App = (() => {
     const payload = { lines };
     if (deskAsAnshul) payload.placed_by_name = "Anshul";
     if ((deskMarking || "").trim()) payload.narration = deskMarking.trim();
+    deskCustomerMark = document.getElementById("desk-cust")?.value ?? deskCustomerMark;
+    if ((deskCustomerMark || "").trim()) payload.customer_marking = deskCustomerMark.trim();
       await api(`/customer-orders/customer/${deskCustomer.id}/new`, {
         method: "POST",
         body: JSON.stringify(payload),
@@ -3192,6 +3197,7 @@ const App = (() => {
       deskProduct = null;
       deskLines = [];
       deskMarking = "";
+      deskCustomerMark = "";
       if (deskAsAnshul) {
         deskAsAnshul = false;
         deskMode = "home";
@@ -3304,15 +3310,13 @@ const App = (() => {
         <button type="button" class="btn btn-secondary" style="min-height:52px;font-size:18px;" onclick="App.deskClearProduct()">Change item</button>
         <label class="label" style="font-size:20px;margin-top:16px;">Quantity</label>
         <input id="desk-qty" class="input desk-field" type="number" min="1" inputmode="numeric" placeholder="How many" />
-        <label class="label" style="font-size:20px;margin-top:16px;">Marking</label>
-        <input id="desk-mark" class="input desk-field" placeholder="Optional" value="${esc(deskMarking)}" oninput="App.deskSetMark(this.value)" />
+        ${deskMarkFields()}
         <button type="button" class="btn btn-secondary desk-big" style="margin-top:16px;" onclick="App.deskAddMore()">Add more</button>
         <button type="button" class="btn btn-primary desk-big" style="margin-top:12px;" onclick="App.deskPlace()">Place order</button>`
       : `<label class="label" style="font-size:20px;">Item number</label>
         <input id="desk-item" class="input desk-field" placeholder="Type item number" oninput="App.onDeskItem(this.value)" />
         <div id="desk-item-hits"></div>
-        ${deskLines.length ? `<label class="label" style="font-size:20px;margin-top:16px;">Marking</label>
-        <input id="desk-mark" class="input desk-field" placeholder="Optional" value="${esc(deskMarking)}" oninput="App.deskSetMark(this.value)" />
+        ${deskLines.length ? `${deskMarkFields()}
         <button type="button" class="btn btn-primary desk-big" style="margin-top:16px;" onclick="App.deskPlace()">Place order</button>` : ""}`}`;
     setTimeout(() => {
       document.getElementById("desk-qty")?.focus();
@@ -3321,8 +3325,19 @@ const App = (() => {
     }, 50);
   }
 
+  function deskMarkFields() {
+    return `<label class="label" style="font-size:20px;margin-top:16px;">Customer marking (prints on bill)</label>
+        <input id="desk-cust" class="input desk-field" placeholder="Optional" value="${esc(deskCustomerMark).replace(/"/g, "&quot;")}" oninput="App.deskSetCustomerMark(this.value)" />
+        <label class="label" style="font-size:20px;margin-top:16px;">Marking (staff only)</label>
+        <input id="desk-mark" class="input desk-field" placeholder="Optional" value="${esc(deskMarking)}" oninput="App.deskSetMark(this.value)" />`;
+  }
+
   function deskSetMark(value) {
     deskMarking = value || "";
+  }
+
+  function deskSetCustomerMark(value) {
+    deskCustomerMark = value || "";
   }
 
   function deskClearCustomer() {
@@ -3330,6 +3345,7 @@ const App = (() => {
     deskProduct = null;
     deskLines = [];
     deskMarking = "";
+    deskCustomerMark = "";
     deskPartyData = null;
     renderOrderDesk();
   }
@@ -4455,7 +4471,7 @@ const App = (() => {
     loadRecycleBin, setRecycleTab, openRecycleDetail, restoreItem, purgeItem,
     addLookup, submitLookup, submitCatalogCategory, editLookup, deleteLookup, openCustomerLedgerEntry, createCustomerOrder,
     setOrderTakerMode, onOrderTakerStock, onOrderTakerCustomer, pickOrderTakerCustomer, clearOrderTakerCustomer, onOrderTakerItem, addOrderTakerItem, removeOrderTakerLine, saveOrderTakerOrder,
-    deskShow, onDeskCustomer, onDeskItem, onDeskStock, deskPickCustomer, deskPickProduct, deskAddMore, deskRemoveLine, deskPlace, deskSetMark, deskClearCustomer, deskClearProduct, openDeskParcel, saveDeskPick, openFromMore, deskBack,
+    deskShow, onDeskCustomer, onDeskItem, onDeskStock, deskPickCustomer, deskPickProduct, deskAddMore, deskRemoveLine, deskPlace, deskSetMark, deskSetCustomerMark, deskClearCustomer, deskClearProduct, openDeskParcel, saveDeskPick, openFromMore, deskBack,
     editTileNote, saveTileNote, paintMarkAuthors, toggleSticky, closeSticky, minimizeSticky, addSticky, deleteSticky,
     closeModal, init, searchItemLookup, setWhatsappSends,
     downloadExportKind, downloadBackupZip,
